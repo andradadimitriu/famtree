@@ -57,6 +57,7 @@ function PersonAvatar({ url, size = 'md' }) {
 // stays fully visible and interactive; the panel only closes via the ×
 // button.
 export default function PersonPanel({
+  treeId,
   personId,
   details,
   people,
@@ -156,7 +157,7 @@ export default function PersonPanel({
   }
 
   const [uploadState, uploadFormAction, uploadPending] = useActionState(
-    personId ? uploadPersonPhoto.bind(null, personId) : noopAction,
+    personId ? uploadPersonPhoto.bind(null, treeId, personId) : noopAction,
     initialUploadState,
   )
 
@@ -250,7 +251,7 @@ export default function PersonPanel({
     } else if (relationship === 'spouse-of') {
       formData.set('spouseId', spouseId)
     }
-    const result = await linkPerson(personId, null, formData)
+    const result = await linkPerson(treeId, personId, null, formData)
     setLinkPending(false)
     if (result.error) {
       setLinkError(result.error)
@@ -363,7 +364,7 @@ export default function PersonPanel({
       formData.set('spouseId', unlinkSpouseId)
       if (selectedSpouseChildren.length > 0) formData.set('keepParentId', keepParentId)
     }
-    const result = await unlinkPerson(personId, null, formData)
+    const result = await unlinkPerson(treeId, personId, null, formData)
     setUnlinkPending(false)
     if (result.error) {
       setUnlinkError(result.error)
@@ -394,7 +395,7 @@ export default function PersonPanel({
     setAvatarError(null)
     const formData = new FormData()
     formData.set('file', file)
-    const uploadResult = await uploadPersonPhoto(personId, null, formData)
+    const uploadResult = await uploadPersonPhoto(treeId, personId, null, formData)
     setAvatarPending(false)
     if (uploadResult.error) {
       setAvatarError(uploadResult.error)
@@ -423,7 +424,7 @@ export default function PersonPanel({
     formData.set('name', nameInput)
     formData.set('born', bornInput)
     formData.set('died', diedInput)
-    const result = await updatePersonIdentity(personId, null, formData)
+    const result = await updatePersonIdentity(treeId, personId, null, formData)
     if (result.error) {
       setIdentityPending(false)
       setIdentityError(result.error)
@@ -432,7 +433,7 @@ export default function PersonPanel({
 
     let profilePhotoUrl = details.profilePhotoUrl
     if (stagedProfilePhoto !== undefined) {
-      const photoResult = await setProfilePhoto(personId, stagedProfilePhoto ? stagedProfilePhoto.id : null)
+      const photoResult = await setProfilePhoto(treeId, personId, stagedProfilePhoto ? stagedProfilePhoto.id : null)
       if (photoResult.error) {
         setIdentityPending(false)
         setIdentityError(photoResult.error)
@@ -457,7 +458,7 @@ export default function PersonPanel({
     if (!personId) return
     setDeletePending(true)
     setDeleteError(null)
-    const result = await deletePerson(personId)
+    const result = await deletePerson(treeId, personId)
     setDeletePending(false)
     if (result.error) {
       setDeleteError(result.error)
@@ -482,7 +483,7 @@ export default function PersonPanel({
     setBioError(null)
     const formData = new FormData()
     formData.set('bio', editorRef.current.getMarkdown())
-    const result = await updatePersonBio(personId, null, formData)
+    const result = await updatePersonBio(treeId, personId, null, formData)
     setBioPending(false)
     if (result.error) {
       setBioError(result.error)
@@ -500,7 +501,7 @@ export default function PersonPanel({
     if (!personId) throw new Error('No person selected')
     const formData = new FormData()
     formData.set('file', file)
-    const result = await uploadPersonPhoto(personId, null, formData)
+    const result = await uploadPersonPhoto(treeId, personId, null, formData)
     if (result.error) throw new Error(result.error)
     return result.photos[0].url
   }
@@ -748,7 +749,7 @@ export default function PersonPanel({
                   {details.photos.map((photo) => (
                     <div className="person-panel__photo" key={photo.id}>
                       <img src={photo.url} alt={photo.caption ?? ''} />
-                      <form action={deletePersonPhoto.bind(null, photo.id)}>
+                      <form action={deletePersonPhoto.bind(null, treeId, photo.id)}>
                         <button type="submit" className="person-panel__photo-delete" aria-label="Delete photo">
                           ×
                         </button>

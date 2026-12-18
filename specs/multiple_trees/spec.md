@@ -56,7 +56,10 @@ export const trees = sqliteTable('trees', {
 // for seeded/edited data, so they only need to be unique *within* a tree,
 // not globally — two different trees can each have their own
 // `john-smith`. That makes `(treeId, id)` the primary key, not `id`
-// alone.
+// alone. Also carries `profilePhotoId` (added by specs/profile-photo
+// after this spec was written) unchanged — it references `photos.id`,
+// which stays a plain globally-unique autoincrement column (see `photos`
+// below), so the treeId split doesn't affect it.
 export const people = sqliteTable(
   'people',
   {
@@ -66,6 +69,7 @@ export const people = sqliteTable(
     born: text('born'),
     died: text('died'),
     bio: text('bio'),
+    profilePhotoId: integer('profile_photo_id').references(() => photos.id),
   },
   (t) => ({ pk: primaryKey({ columns: [t.treeId, t.id] }) }),
 )
@@ -190,18 +194,26 @@ new data model:
   `formData` carries `name`. Validates non-empty and that `treeId` exists
   and is owned by `CURRENT_ACCOUNT_ID`. Updates `trees.name`.
 - `deleteTree(treeId)` — new Server Action. Validates `treeId` exists and
-  is owned by `CURRENT_ACCOUNT_ID`. Cascades: deletes every photo file for
-  photos scoped to `treeId` (reusing the existing per-file delete helper),
-  then `photos`, `parentage`, `marriages`, `people`, then the `trees` row
+  is owned by `CURRENT_ACCOUNT_ID`. Cascades: first clears `profilePhotoId`
+  on every person scoped to `treeId` (same reason `deletePerson` already
+  does this — `foreign_keys=ON` means deleting a `photos` row that a
+  person's `profilePhotoId` still points at throws; see
+  specs/profile-photo/spec.md), then deletes every photo file for photos
+  scoped to `treeId` (reusing the existing per-file delete helper), then
+  `photos`, `parentage`, `marriages`, `people`, then the `trees` row
   itself, all scoped to `treeId`. Allowed even when it's the account's
   only remaining tree — deleting it leaves the account with zero trees,
   which the routing below sends back to "create your first tree."
 - `createPerson`, `deletePerson`, `linkPerson`, `unlinkPerson`,
-  `updatePersonBio`, `uploadPersonPhoto`, `deletePhotoFile`, and every
-  other existing mutation gain a `treeId` param (or read it off the
-  record they're mutating) and scope their queries to it. `deletePerson`'s
-  existing "cannot delete the root person" check compares against that
-  tree's `rootPersonId` instead of the old constant.
+  `updatePersonBio`, `uploadPersonPhoto`, `deletePersonPhoto`,
+  `setProfilePhoto`, `updatePersonIdentity`, and every other existing
+  mutation gain a `treeId` param (or read it off the record they're
+  mutating) and scope their queries to it. (`deletePhotoFile` in
+  `src/storage/photos.js` is the filesystem helper these DB mutations
+  call to remove a photo's file by path — it does no DB query, so there's
+  nothing for it to scope.) `deletePerson`'s existing "cannot delete the
+  root person" check compares against that tree's `rootPersonId` instead
+  of the old constant.
 
 ## Routing
 
@@ -251,14 +263,20 @@ All server-side, re-run regardless of what the UI already restricted:
 
 ## How existing code reads this
 
-- `src/data/familyGraph.js` (`buildFamilyTree`, `findUnlinkedPeople`) is
-  unaffected in shape — still consumes one tree's
+- `src/data/familyGraph.js` (`buildFamilyTree`, `findDisconnectedGroups`)
+  is unaffected in shape — still consumes one tree's
   `people`/`marriages`/`parentage`/`rootId`, just now always scoped data
   rather than the whole table. Its new requirement is tolerating
   `rootId: null` gracefully (today it crashes) — see **Empty trees**.
-- `app/photos/[id]/route.js` needs the serving query to include `treeId`
-  now that `photos.personId`/`marriageId` alone don't uniquely resolve a
-  row across trees.
+- `app/photos/[id]/route.js` needs no change: it looks up a photo by its
+  own `photos.id` (every `/photos/{id}` URL the app builds — in
+  `queries.js` and `actions.js` — comes from `photo.id`/`profilePhotoId`,
+  never from `personId`/`marriageId`), and `photos.id` stays a plain
+  globally-unique autoincrement column even after this spec's `treeId`
+  change (see `photos` under **Data model**). It's the *internal*
+  `personId`/`marriageId` filters inside `queries.js`/`actions.js` that
+  need `treeId` added to stay unambiguous, which the **Mutations**
+  section above already covers.
 - Every existing `*.test.js` under `src/db/` that seeds `people`/
   `marriages`/`parentage` directly needs a `treeId` (and a `trees` row to
   satisfy the foreign key) added to its fixtures.

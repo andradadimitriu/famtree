@@ -75,8 +75,12 @@ function halfCirclePath(cx, cy, r, rightHalf) {
 const BOTTOM_MARGIN = CARD_HEIGHT / 2 + UNION_TOGGLE_OFFSET + UNION_TOGGLE_RADIUS
 
 // Vertical gap between stacked trees — the main one and, below it, one
-// per disconnected island (see `findDisconnectedRoots`).
-const TREE_GAP = NODE_HEIGHT
+// per disconnected island (see `findDisconnectedRoots`). Each tree
+// already carries its own top/bottom breathing room (`topMargin`'s
+// NODE_HEIGHT/2 and `height`'s matching term below), so this only needs
+// to add the same card-to-card gap used between generations within a
+// tree, not another full row.
+const TREE_GAP = NODE_HEIGHT - CARD_HEIGHT
 
 // Flattens a person's own `marriages` plus, recursively, any further
 // marriages their spouse has (already stripped of the marriage that
@@ -116,31 +120,20 @@ function collectUnions(marriages, selfX = 0, side = 0, parentMarriage = null) {
 
 // A union with no recorded spouse and no children renders nothing at
 // all in FamilyNode below (no line, no dot, no card) — see its own
-// `unions.map`. Both width helpers below need to agree with that, or
-// an invisible placeholder marriage (e.g. a leftover incomplete
-// marriage from "Link to" with nobody ever filled in) silently claims
-// layout width for a card that's never actually drawn.
+// `unions.map`. `personExtent` below needs to agree with that, or an
+// invisible placeholder marriage (e.g. a leftover incomplete marriage
+// from "Link to" with nobody ever filled in) silently claims layout
+// width for a card that's never actually drawn.
 function isRenderedUnion({ marriage }) {
   return Boolean(marriage.spouse) || Boolean(marriage.children || marriage._children)
 }
 
-function personHalfWidth(marriages) {
-  const half = CARD_WIDTH / 2
-  return collectUnions(marriages)
-    .filter(isRenderedUnion)
-    .reduce((max, union) => Math.max(max, Math.abs(union.cardX) + half), half)
-}
-
-const halfWidth = (d) => personHalfWidth(d.data.marriages)
-
 // Real left/right extent of a person's own card plus their unions'
-// spouse cards, unlike `personHalfWidth` above (a symmetric max-abs,
-// used only for `separation()`'s conservative sibling spacing). A
-// union is almost always one-sided (`unionSide(0)` is always to the
-// right), so mirroring that offset onto the empty side — as treating
-// it as a true "half width" would — phantom-reserves space nothing
-// ever draws into, pushing the whole tree's computed bounding box (and
-// so its centering) off to one side. Used for the real minX/maxX below.
+// spouse cards. A union is almost always one-sided (`unionSide(0)` is
+// always to the right) — used both for the real minX/maxX below, and
+// (asymmetrically, one side at a time) for `separation()`'s sibling
+// spacing, so a card with a one-sided spouse doesn't phantom-reserve
+// matching space on the side nothing is drawn into.
 function personExtent(marriages) {
   const half = CARD_WIDTH / 2
   return collectUnions(marriages)
@@ -674,12 +667,28 @@ function FamilyNode({
 // the multi-tree assembly below can call it once per tree.
 function layoutOneTree(rootData) {
   const root = d3.hierarchy(rootData, childrenAccessor)
+  // d3-hierarchy's tree layout calls `separation(a, b)` with the two
+  // sides in inconsistent order — sometimes (right, left), sometimes
+  // (left, right), depending on which internal code path triggers it —
+  // so a correct separation function can't trust argument position to
+  // tell which side is which. A pre-order index does: the layout
+  // preserves each level's given left-to-right child order, so for any
+  // two same-depth nodes, the one visited first here is always the
+  // left one.
+  let orderCounter = 0
+  const order = new Map()
+  root.eachBefore((node) => order.set(node, orderCounter++))
   d3
     .tree()
     .nodeSize([NODE_WIDTH, NODE_HEIGHT])
     .separation((a, b) => {
       const gap = a.parent === b.parent ? SIBLING_GAP : COUSIN_GAP
-      return (halfWidth(a) + halfWidth(b) + gap) / NODE_WIDTH
+      const [left, right] = order.get(a) < order.get(b) ? [a, b] : [b, a]
+      // Only the touching sides' real extents matter here — a one-sided
+      // spouse card on the far side of either node shouldn't force extra
+      // room between them (see `personExtent`'s comment).
+      const reach = personExtent(left.data.marriages).right - personExtent(right.data.marriages).left
+      return (reach + gap) / NODE_WIDTH
     })(root)
 
   const descendants = root.descendants()
@@ -741,7 +750,14 @@ function layoutOneTree(rootData) {
   }
 }
 
-export default function FamilyTree({ people, marriages, parentage, rootId, peopleDetails }) {
+export default function FamilyTree({ treeId, people, marriages, parentage, rootId: initialRootId, peopleDetails }) {
+  // Stays in sync with the prop for every ordinary mutation, but can
+  // diverge from it exactly once: a brand-new, empty tree starts with
+  // `initialRootId: null` (see specs/multiple_trees/spec.md "Empty
+  // trees"), and `handleCreatePerson` promotes that first person to root
+  // without a full page reload — see the `nextRootId` override threaded
+  // through `handleTreeMutated`/`buildDisconnectedGroups` below.
+  const [rootId, setRootId] = useState(initialRootId)
   const rootDataRef = useRef(null)
   // Everyone `buildFamilyTree(rootId)` doesn't reach, split by
   // `findDisconnectedGroups`: `islandTrees` (built the same way the main
@@ -751,12 +767,12 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
   // of N separate one-card trees).
   const disconnectedRef = useRef(null)
 
-  function buildDisconnectedGroups(currentPeople, currentMarriages, currentParentage) {
+  function buildDisconnectedGroups(currentPeople, currentMarriages, currentParentage, forRootId = rootId) {
     const { islandRoots, isolated } = findDisconnectedGroups(
       currentPeople,
       currentMarriages,
       currentParentage,
-      rootId,
+      forRootId,
     )
     return {
       islandTrees: islandRoots.map((islandRootId) => {
@@ -768,7 +784,10 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
     }
   }
 
-  if (!rootDataRef.current) {
+  // A brand-new tree has no root yet — see specs/multiple_trees/spec.md
+  // "Empty trees". Nothing to build until `handleCreatePerson` promotes
+  // the first person to root.
+  if (rootId && !rootDataRef.current) {
     const data = buildFamilyTree(people, marriages, parentage, rootId)
     collapseBelowDepth(data, 1)
     rootDataRef.current = data
@@ -876,11 +895,15 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
   // default collapsed-at-depth-1 state — an accepted tradeoff for a
   // structural change, unlike `patchPersonInTree`'s field-only patching.
   // See specs/add-remove-people/spec.md.
-  const handleTreeMutated = ({ people: freshPeople, marriages: freshMarriages, parentage: freshParentage }) => {
-    const data = buildFamilyTree(freshPeople, freshMarriages, freshParentage, rootId)
+  const handleTreeMutated = (
+    { people: freshPeople, marriages: freshMarriages, parentage: freshParentage },
+    nextRootId = rootId,
+  ) => {
+    const data = buildFamilyTree(freshPeople, freshMarriages, freshParentage, nextRootId)
     collapseBelowDepth(data, 1)
     rootDataRef.current = data
-    disconnectedRef.current = buildDisconnectedGroups(freshPeople, freshMarriages, freshParentage)
+    disconnectedRef.current = buildDisconnectedGroups(freshPeople, freshMarriages, freshParentage, nextRootId)
+    if (nextRootId !== rootId) setRootId(nextRootId)
     setVersion((v) => v + 1)
   }
 
@@ -899,13 +922,13 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
     formData.set('name', newPersonName)
     formData.set('born', newPersonBorn)
     formData.set('died', newPersonDied)
-    const result = await createPerson(null, formData)
+    const result = await createPerson(treeId, null, formData)
     setCreatePending(false)
     if (result.error) {
       setCreateError(result.error)
       return
     }
-    handleTreeMutated(result)
+    handleTreeMutated(result, result.rootId)
     setNewPersonName('')
     setNewPersonBorn('')
     setNewPersonDied('')
@@ -963,6 +986,7 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
   // `findDisconnectedGroups`) aren't trees at all — they're laid out as
   // one flat row, centered the same way, at the very end.
   const { trees, isolatedNodes, width, height } = useMemo(() => {
+    if (!rootDataRef.current) return { trees: [], isolatedNodes: [], width: 0, height: 0 }
     const { islandTrees = [], isolatedPeople = [] } = disconnectedRef.current ?? {}
     const layouts = [rootDataRef.current, ...islandTrees].map(layoutOneTree)
     const isolatedRowWidth = isolatedPeople.length * NODE_WIDTH
@@ -999,9 +1023,78 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
     .x((d) => d.x)
     .y((d) => d.y)
 
+  // Shared between the normal tree view and the empty-tree state below —
+  // already capable of creating a standalone person with no relationships,
+  // so it doubles as the "add your first person" form. See
+  // specs/multiple_trees/spec.md "Empty trees".
+  const createPersonToolbar = (
+    <div className="family-tree__toolbar">
+      {isCreatingPerson ? (
+        <form className="family-tree__create-form" onSubmit={handleCreatePerson}>
+          <input
+            type="text"
+            className="family-tree__input-name"
+            placeholder="Name"
+            value={newPersonName}
+            onChange={(event) => setNewPersonName(event.target.value)}
+            required
+            autoFocus
+          />
+          <input
+            type="text"
+            className="family-tree__input-born"
+            inputMode="numeric"
+            placeholder="Born (optional)"
+            value={newPersonBorn}
+            onChange={(event) => setNewPersonBorn(event.target.value)}
+          />
+          <input
+            type="text"
+            className="family-tree__input-died"
+            inputMode="numeric"
+            placeholder="Died (optional)"
+            value={newPersonDied}
+            onChange={(event) => setNewPersonDied(event.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setIsCreatingPerson(false)
+              setCreateError(null)
+            }}
+            disabled={createPending}
+          >
+            Cancel
+          </button>
+          <button type="submit" disabled={createPending}>
+            {createPending ? 'Creating…' : 'Create'}
+          </button>
+          {createError && <p className="family-tree__create-error">{createError}</p>}
+        </form>
+      ) : (
+        <button type="button" className="family-tree__create-button" onClick={() => setIsCreatingPerson(true)}>
+          + Create person
+        </button>
+      )}
+    </div>
+  )
+
+  if (!rootId) {
+    return (
+      <div className="family-tree">
+        <div className="family-tree__empty">
+          <p>This tree doesn&apos;t have anyone in it yet.</p>
+          <p>Add the first person to get started.</p>
+          {createPersonToolbar}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="family-tree">
       <PersonPanel
+        treeId={treeId}
         personId={selectedPersonId}
         details={selectedPersonId ? peopleDetails[selectedPersonId] : null}
         people={people}
@@ -1060,55 +1153,7 @@ export default function FamilyTree({ people, marriages, parentage, rootId, peopl
             <PersonCard key={person.id} person={person} x={x} y={y} onSelectPerson={setSelectedPersonId} />
           ))}
         </svg>
-        <div className="family-tree__toolbar">
-          {isCreatingPerson ? (
-            <form className="family-tree__create-form" onSubmit={handleCreatePerson}>
-              <input
-                type="text"
-                className="family-tree__input-name"
-                placeholder="Name"
-                value={newPersonName}
-                onChange={(event) => setNewPersonName(event.target.value)}
-                required
-                autoFocus
-              />
-              <input
-                type="text"
-                className="family-tree__input-born"
-                inputMode="numeric"
-                placeholder="Born (optional)"
-                value={newPersonBorn}
-                onChange={(event) => setNewPersonBorn(event.target.value)}
-              />
-              <input
-                type="text"
-                className="family-tree__input-died"
-                inputMode="numeric"
-                placeholder="Died (optional)"
-                value={newPersonDied}
-                onChange={(event) => setNewPersonDied(event.target.value)}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setIsCreatingPerson(false)
-                  setCreateError(null)
-                }}
-                disabled={createPending}
-              >
-                Cancel
-              </button>
-              <button type="submit" disabled={createPending}>
-                {createPending ? 'Creating…' : 'Create'}
-              </button>
-              {createError && <p className="family-tree__create-error">{createError}</p>}
-            </form>
-          ) : (
-            <button type="button" className="family-tree__create-button" onClick={() => setIsCreatingPerson(true)}>
-              + Create person
-            </button>
-          )}
-        </div>
+        {createPersonToolbar}
       </div>
     </div>
   )

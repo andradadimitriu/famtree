@@ -1,0 +1,69 @@
+# Data migration — Spec
+
+## Summary
+
+A one-off script that moves the live app's existing SQLite data (via
+`better-sqlite3`/Drizzle) into the AWS stack from
+[aws provisioning](aws%20provisioning): Cognito for accounts, and the
+`tree-data` + `trees` DynamoDB tables for everything else. Run once per
+environment at cutover time (rehearsed against `dev` first, then run for
+real against `prod`) — not a Terraform resource, and not part of
+provisioning itself, since migration and infra setup have different
+lifecycles (see `aws provisioning`'s "Out of scope").
+
+## Mapping
+
+| Source (SQLite, via `src/db/schema.js`) | Destination |
+|---|---|
+| `accounts` row (today: just `CURRENT_ACCOUNT_ID`) | A real Cognito user, created via `AdminCreateUser` — the script needs an email/temp password for each account, since Cognito won't accept a bare existing id as a `sub`. The resulting Cognito `sub` is what every migrated row's `ownerId` points at. |
+| `trees` row | `trees` table item: `{ ownerId: <new Cognito sub>, id, name, rootPersonId, createdAt }`. |
+| `people` row | `tree-data` item: `{ treeId, sortKey: "PERSON#" + id, name, born, died, bio, profilePhotoId }`. |
+| `marriages` row | `tree-data` item: `{ treeId, sortKey: "MARRIAGE#" + id, spouse1Id, spouse2Id }`. |
+| `parentage` row | `tree-data` item: `{ treeId, sortKey: "PARENTAGE#" + marriageId + "#" + childId, marriageId, childId }`. |
+| `photos` row | `tree-data` item: `{ treeId, sortKey: "PHOTO#" + id, personId, marriageId, filePath (→ the new S3 object key), caption, takenDate }`, **plus** the actual image file uploaded to the `photos` S3 bucket — a row-copy alone doesn't move the bytes. |
+| `photos.takenYear` (integer) | `takenDate` (text): `String(takenYear)` — e.g. `1950` → `"1950"`. Loses no information (today's data is year-only anyway); matches the partial-precision format `born`/`died` already use, so new photos can later record a fuller date without a schema split. |
+
+## Order of operations
+
+1. **Cognito users first.** Every `trees.ownerId` in the new schema needs
+   a real Cognito `sub`, so accounts must be created before any `trees`
+   or `tree-data` item references one.
+2. **`trees` rows next** — once their `ownerId` is a real `sub`.
+3. **`tree-data` items per tree** — people, then marriages, then
+   parentage, then photo *metadata* (order doesn't matter much here;
+   DynamoDB has no FK ordering requirement, unlike the Postgres-style
+   inserts this replaces).
+4. **Photo files to S3** — upload each `photos.filePath`'s actual file
+   (via `resolvePhotoPath`, same helper `app/photos/[id]/route.js` uses
+   today) to the `photos` bucket, then use the resulting S3 key as that
+   item's `filePath`.
+
+## Script shape
+
+A one-off Node script (e.g. `scripts/migrate-to-dynamodb.js`), not a
+Server Action or anything the running app calls:
+
+- Reads the existing data via the current Drizzle schema/queries
+  (`src/db/schema.js`, `src/db/queries.js`) — no new read path needed.
+- Writes via the AWS SDK: `CognitoIdentityProviderClient` for users,
+  `DynamoDBDocumentClient`'s `BatchWriteCommand` for `tree-data`/`trees`
+  items, `S3Client`'s `PutObjectCommand` for photo files.
+- Takes a `--dry-run` flag that logs every planned write without sending
+  it, so a run against `prod` can be checked before it actually happens.
+- Idempotency: safe to re-run for `tree-data`/`trees` (every id is
+  deterministic, so a re-run overwrites the same items rather than
+  duplicating them) — **except** S3 uploads, which should check whether
+  the object already exists at that key before re-uploading, so a second
+  run doesn't redundantly re-transfer every photo.
+
+## Out of scope
+
+- Any ongoing dual-write or sync between the old SQLite store and the
+  new AWS stack — this is a one-time cutover, not a bridge the app runs
+  against during a transition period.
+- Rollback tooling — if a migration run goes wrong, the fix is fixing
+  forward (re-run with `--dry-run` first) or restoring from the SQLite
+  file, which is untouched by this script either way.
+- Zero-downtime cutover — the live app is assumed to be briefly
+  unavailable (or read-only) during the real migration run, not serving
+  traffic against both stores simultaneously.

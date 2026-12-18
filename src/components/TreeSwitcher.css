@@ -1,0 +1,133 @@
+.tree-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tree-switcher__trigger,
+.tree-switcher__new-button {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 0.35rem 0.8rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tree-switcher__trigger:hover,
+.tree-switcher__new-button:hover {
+  border-color: var(--color-accent);
+}
+
+/* Absolutely positioned so it doesn't push the centered title over —
+   same reasoning PersonPanel's own overlay-style pickers use. */
+.tree-switcher__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  margin-top: 0.4rem;
+  min-width: 14rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  padding: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.tree-switcher__row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.tree-switcher__item {
+  flex: 1;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tree-switcher__item:hover {
+  background: var(--color-surface-muted);
+}
+
+.tree-switcher__item--active {
+  font-weight: 600;
+}
+
+.tree-switcher__icon-button {
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  padding: 0.2rem 0.4rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tree-switcher__icon-button:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.tree-switcher__inline-form,
+.tree-switcher__create-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.tree-switcher__inline-form input,
+.tree-switcher__create-form input {
+  flex: 1;
+  min-width: 8rem;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+}
+
+.tree-switcher__delete-confirm {
+  flex: 1;
+  padding: 0.3rem 0.5rem;
+}
+
+.tree-switcher__delete-confirm p {
+  margin: 0 0 0.4rem;
+}
+
+.tree-switcher__danger-button {
+  border: 1px solid var(--color-error);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-error);
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tree-switcher__danger-button:hover {
+  background: var(--color-error);
+  color: var(--color-accent-contrast);
+}
+
+.tree-switcher__error {
+  width: 100%;
+  color: var(--color-error);
+  font-size: 0.85rem;
+  margin: 0.2rem 0 0;
+}

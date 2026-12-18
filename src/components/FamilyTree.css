@@ -40,6 +40,20 @@
    floating directly under a short tree with blank space beneath it. Once
    the tree is tall enough to need scrolling, it falls back to sitting
    right after the tree, same as any other block in flow. */
+/* Replaces the SVG+toolbar viewport entirely while a tree has no root
+   yet — see specs/multiple_trees/spec.md "Empty trees". Centered the same
+   way the empty `.family-tree` would otherwise show nothing at all. */
+.family-tree__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
 .family-tree__toolbar {
   flex-shrink: 0;
   display: flex;

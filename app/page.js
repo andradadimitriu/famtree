@@ -1,28 +1,17 @@
-import FamilyTree from '../src/components/FamilyTree'
-import { getFamilyData } from '../src/db/queries'
+import { redirect } from 'next/navigation'
+import CreateFirstTreeForm from '../src/components/CreateFirstTreeForm'
+import { listTrees } from '../src/db/queries'
 
-// The DB is read fresh on every request rather than baked into a static
-// build — relevant once there's an edit UI, but true from the start.
+// Resolver — see specs/multiple_trees/spec.md "Routing". Redirects to the
+// account's most-recently-*created* tree, or prompts to create the first
+// one if there are none yet.
 export const dynamic = 'force-dynamic'
 
 export default function Home() {
-  const { people, marriages, parentage, rootId, peopleDetails } = getFamilyData()
+  const trees = listTrees()
+  if (trees.length > 0) {
+    redirect(`/trees/${trees[0].id}`)
+  }
 
-  return (
-    <div className="app">
-      <header className="app__header">
-        <h1>Family Tree</h1>
-        <p>Click a node to expand or collapse its descendants. Click a name for details.</p>
-      </header>
-      <main className="app__main">
-        <FamilyTree
-          people={people}
-          marriages={marriages}
-          parentage={parentage}
-          rootId={rootId}
-          peopleDetails={peopleDetails}
-        />
-      </main>
-    </div>
-  )
+  return <CreateFirstTreeForm />
 }

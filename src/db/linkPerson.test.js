@@ -20,58 +20,80 @@ process.env.FAMTREE_DB_PATH = path.join(tmpDir, 'test.db')
 register('./test-support/stub-next-cache.loader.js', import.meta.url)
 
 const { migrate } = await import('drizzle-orm/better-sqlite3/migrator')
-const { eq } = await import('drizzle-orm')
+const { and, eq } = await import('drizzle-orm')
 const { db } = await import('./client.js')
-const { people, marriages, parentage, photos } = await import('./schema.js')
+const { accounts, people, marriages, parentage, photos, trees } = await import('./schema.js')
 const { linkPerson } = await import('./actions.js')
 
 const migrationsFolder = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 
+const ACCOUNT_ID = 'test-account'
+const TREE_ID = 'test-tree'
+
 before(() => {
   migrate(db, { migrationsFolder })
+  db.insert(accounts).values({ id: ACCOUNT_ID, name: null, createdAt: new Date() }).run()
+  db.insert(trees)
+    .values({ id: TREE_ID, name: 'Test tree', ownerId: ACCOUNT_ID, rootPersonId: null, createdAt: new Date() })
+    .run()
 })
 
 after(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-// Each test starts from an empty DB and inserts exactly the rows it needs,
-// rather than sharing a seeded fixture — keeps every case self-contained.
+// Each test starts from an empty tree and inserts exactly the rows it
+// needs, rather than sharing a seeded fixture — keeps every case
+// self-contained.
 beforeEach(() => {
-  db.delete(photos).run()
-  db.delete(parentage).run()
-  db.delete(marriages).run()
-  db.delete(people).run()
+  db.delete(photos).where(eq(photos.treeId, TREE_ID)).run()
+  db.delete(parentage).where(eq(parentage.treeId, TREE_ID)).run()
+  db.delete(marriages).where(eq(marriages.treeId, TREE_ID)).run()
+  db.delete(people).where(eq(people.treeId, TREE_ID)).run()
 })
 
 function insertPerson(id, name = id) {
-  db.insert(people).values({ id, name }).run()
+  db.insert(people).values({ id, treeId: TREE_ID, name }).run()
 }
 
 function insertMarriage(id, spouse1Id, spouse2Id = null) {
-  db.insert(marriages).values({ id, spouse1Id, spouse2Id }).run()
+  db.insert(marriages).values({ id, treeId: TREE_ID, spouse1Id, spouse2Id }).run()
 }
 
 function insertParentage(marriageId, childId) {
-  db.insert(parentage).values({ marriageId, childId }).run()
+  db.insert(parentage).values({ treeId: TREE_ID, marriageId, childId }).run()
 }
 
+// Selected without `treeId` so every existing deepEqual expectation below
+// (written before this spec's treeId column existed) still matches.
 function getMarriage(id) {
-  return db.select().from(marriages).where(eq(marriages.id, id)).get()
+  return db
+    .select({ id: marriages.id, spouse1Id: marriages.spouse1Id, spouse2Id: marriages.spouse2Id })
+    .from(marriages)
+    .where(and(eq(marriages.treeId, TREE_ID), eq(marriages.id, id)))
+    .get()
 }
 
 function allMarriages() {
-  return db.select().from(marriages).all()
+  return db
+    .select({ id: marriages.id, spouse1Id: marriages.spouse1Id, spouse2Id: marriages.spouse2Id })
+    .from(marriages)
+    .where(eq(marriages.treeId, TREE_ID))
+    .all()
 }
 
 function getParentageFor(childId) {
-  return db.select().from(parentage).where(eq(parentage.childId, childId)).get()
+  return db
+    .select({ id: parentage.id, marriageId: parentage.marriageId, childId: parentage.childId })
+    .from(parentage)
+    .where(and(eq(parentage.treeId, TREE_ID), eq(parentage.childId, childId)))
+    .get()
 }
 
 function link(personId, fields) {
   const formData = new FormData()
   Object.entries(fields).forEach(([key, value]) => formData.set(key, value))
-  return linkPerson(personId, null, formData)
+  return linkPerson(TREE_ID, personId, null, formData)
 }
 
 // --- Child of -------------------------------------------------------------

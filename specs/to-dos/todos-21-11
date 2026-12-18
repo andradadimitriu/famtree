@@ -1,0 +1,5 @@
+aws/vercel
+accounts
+fix the pink button bugs: 
+    - Eleanor Whitfield - when hidding through pink left hand side, the spouse gets hidden too
+    - unknown spouse can t be hidden

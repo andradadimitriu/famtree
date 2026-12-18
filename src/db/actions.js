@@ -2,15 +2,17 @@
 
 // Mutations for the person detail panel. No auth — this assumes a single
 // local user, per specs/persistence/spec.md. See specs/person-details/spec.md.
+// Every mutation below is scoped to a `treeId` — see
+// specs/multiple_trees/spec.md.
 
-import { eq, or } from 'drizzle-orm'
+import { and, eq, or } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { db } from './client.js'
-import { people, marriages, parentage, photos } from './schema.js'
+import { people, marriages, parentage, photos, trees } from './schema.js'
 import { savePhotoFile, deletePhotoFile } from '../storage/photos.js'
 import { parsePartialDate } from '../lib/partialDate.js'
 import { getParentState, findMarriage, findIncompleteMarriage, marriageHasChildren } from '../lib/parentState.js'
-import { getTreeData, rootId } from './queries.js'
+import { getTreeData, getTree, CURRENT_ACCOUNT_ID } from './queries.js'
 
 // Composite ids (`spouse1Id-spouse2Id`) match the sample data's own
 // convention — see specs/people-and-relationships/spec.md. A collision
@@ -30,39 +32,48 @@ function makeMarriageId(marriageRows, spouse1Id, spouse2Id) {
   return id
 }
 
-function createMarriage(marriageRows, spouse1Id, spouse2Id) {
+function createMarriage(treeId, marriageRows, spouse1Id, spouse2Id) {
   const id = makeMarriageId(marriageRows, spouse1Id, spouse2Id)
-  db.insert(marriages).values({ id, spouse1Id, spouse2Id: spouse2Id ?? null }).run()
+  db.insert(marriages).values({ id, treeId, spouse1Id, spouse2Id: spouse2Id ?? null }).run()
   return id
 }
 
-function fillGap(marriageId, spouseId) {
-  db.update(marriages).set({ spouse2Id: spouseId }).where(eq(marriages.id, marriageId)).run()
+function fillGap(treeId, marriageId, spouseId) {
+  db.update(marriages)
+    .set({ spouse2Id: spouseId })
+    .where(and(eq(marriages.treeId, treeId), eq(marriages.id, marriageId)))
+    .run()
 }
 
 // A person has at most one parentage row as a child (see
 // specs/people-and-relationships/spec.md), so this is always either a
 // fresh insert or a reassignment of that one existing row.
-function setChildMarriage(parentageRows, childId, marriageId) {
+function setChildMarriage(treeId, parentageRows, childId, marriageId) {
   const hasExisting = parentageRows.some((p) => p.childId === childId)
   if (hasExisting) {
-    db.update(parentage).set({ marriageId }).where(eq(parentage.childId, childId)).run()
+    db.update(parentage)
+      .set({ marriageId })
+      .where(and(eq(parentage.treeId, treeId), eq(parentage.childId, childId)))
+      .run()
   } else {
-    db.insert(parentage).values({ marriageId, childId }).run()
+    db.insert(parentage).values({ treeId, marriageId, childId }).run()
   }
 }
 
-export async function updatePersonBio(personId, _prevState, formData) {
+export async function updatePersonBio(treeId, personId, _prevState, formData) {
   const bio = formData.get('bio')?.toString() ?? ''
-  db.update(people).set({ bio }).where(eq(people.id, personId)).run()
-  revalidatePath('/')
+  db.update(people)
+    .set({ bio })
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+    .run()
+  revalidatePath(`/trees/${treeId}`)
   return { error: null }
 }
 
 // Name/born are also baked into FamilyTree.jsx's client-side hierarchy
 // data, which this write alone doesn't reach — the caller patches that
 // tree directly once this resolves. See specs/edit-identity/spec.md.
-export async function updatePersonIdentity(personId, _prevState, formData) {
+export async function updatePersonIdentity(treeId, personId, _prevState, formData) {
   const name = formData.get('name')?.toString().trim() ?? ''
   if (!name) {
     return { error: 'Name is required' }
@@ -76,9 +87,9 @@ export async function updatePersonIdentity(personId, _prevState, formData) {
 
   db.update(people)
     .set({ name, born: bornResult.value, died: diedResult.value })
-    .where(eq(people.id, personId))
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
     .run()
-  revalidatePath('/')
+  revalidatePath(`/trees/${treeId}`)
   return { error: null }
 }
 
@@ -88,7 +99,7 @@ export async function updatePersonIdentity(personId, _prevState, formData) {
 // error — the inline flow calls this directly (not through a <form>) and
 // needs the URL back to splice into the editor. See
 // specs/person-details/spec.md.
-export async function uploadPersonPhoto(personId, _prevState, formData) {
+export async function uploadPersonPhoto(treeId, personId, _prevState, formData) {
   const files = formData.getAll('file').filter((file) => file instanceof File && file.size > 0)
   const caption = formData.get('caption')?.toString() || null
 
@@ -101,7 +112,7 @@ export async function uploadPersonPhoto(personId, _prevState, formData) {
   for (const file of files) {
     try {
       const filePath = await savePhotoFile(personId, file)
-      const [photo] = db.insert(photos).values({ personId, filePath, caption }).returning().all()
+      const [photo] = db.insert(photos).values({ treeId, personId, filePath, caption }).returning().all()
       uploaded.push({ id: photo.id, url: `/photos/${photo.id}`, caption })
     } catch (err) {
       error =
@@ -112,12 +123,16 @@ export async function uploadPersonPhoto(personId, _prevState, formData) {
     }
   }
 
-  revalidatePath('/')
+  revalidatePath(`/trees/${treeId}`)
   return { error, photos: uploaded }
 }
 
-export async function deletePersonPhoto(photoId) {
-  const photo = db.select().from(photos).where(eq(photos.id, photoId)).get()
+export async function deletePersonPhoto(treeId, photoId) {
+  const photo = db
+    .select()
+    .from(photos)
+    .where(and(eq(photos.treeId, treeId), eq(photos.id, photoId)))
+    .get()
   if (!photo) return
 
   // Deleting a photo currently set as its person's profile photo would
@@ -125,15 +140,22 @@ export async function deletePersonPhoto(photoId) {
   // longer exists — violating the FK (foreign_keys=ON) the moment the
   // row below is deleted. Clear it first. See specs/profile-photo/spec.md.
   if (photo.personId) {
-    const person = db.select().from(people).where(eq(people.id, photo.personId)).get()
+    const person = db
+      .select()
+      .from(people)
+      .where(and(eq(people.treeId, treeId), eq(people.id, photo.personId)))
+      .get()
     if (person?.profilePhotoId === photoId) {
-      db.update(people).set({ profilePhotoId: null }).where(eq(people.id, photo.personId)).run()
+      db.update(people)
+        .set({ profilePhotoId: null })
+        .where(and(eq(people.treeId, treeId), eq(people.id, photo.personId)))
+        .run()
     }
   }
 
-  db.delete(photos).where(eq(photos.id, photoId)).run()
+  db.delete(photos).where(and(eq(photos.treeId, treeId), eq(photos.id, photoId))).run()
   await deletePhotoFile(photo.filePath)
-  revalidatePath('/')
+  revalidatePath(`/trees/${treeId}`)
 }
 
 // Sets (or, with `photoId` null, clears) which of a person's own photos
@@ -143,30 +165,41 @@ export async function deletePersonPhoto(photoId) {
 // `profilePhotoUrl` is also baked into FamilyTree.jsx's client-side
 // hierarchy, which this write alone doesn't reach — the caller patches
 // that tree directly once this resolves, same as updatePersonIdentity.
-export async function setProfilePhoto(personId, photoId) {
+export async function setProfilePhoto(treeId, personId, photoId) {
   if (photoId == null) {
-    db.update(people).set({ profilePhotoId: null }).where(eq(people.id, personId)).run()
-    revalidatePath('/')
+    db.update(people)
+      .set({ profilePhotoId: null })
+      .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+      .run()
+    revalidatePath(`/trees/${treeId}`)
     return { error: null, profilePhotoUrl: undefined }
   }
 
-  const photo = db.select().from(photos).where(eq(photos.id, photoId)).get()
+  const photo = db
+    .select()
+    .from(photos)
+    .where(and(eq(photos.treeId, treeId), eq(photos.id, photoId)))
+    .get()
   if (!photo || photo.personId !== personId) {
     return { error: 'Choose a photo already uploaded for this person.' }
   }
 
-  db.update(people).set({ profilePhotoId: photoId }).where(eq(people.id, personId)).run()
-  revalidatePath('/')
+  db.update(people)
+    .set({ profilePhotoId: photoId })
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+    .run()
+  revalidatePath(`/trees/${treeId}`)
   return { error: null, profilePhotoUrl: `/photos/${photoId}` }
 }
 
 // Inserts a standalone person with no marriages/parentage — the family
 // tree renders anyone not reachable from the root as their own small tree
-// below everyone else (see `findDisconnectedRoots`), so a brand-new
+// below everyone else (see `findDisconnectedGroups`), so a brand-new
 // person shows up immediately without needing to be linked to anyone
-// first. See
-// specs/add-remove-people/spec.md.
-export async function createPerson(_prevState, formData) {
+// first. See specs/add-remove-people/spec.md. If this tree has no root
+// yet (a brand-new, empty tree — see specs/multiple_trees/spec.md "Empty
+// trees"), this first person becomes it.
+export async function createPerson(treeId, _prevState, formData) {
   const name = formData.get('name')?.toString().trim() ?? ''
   if (!name) {
     return { error: 'Name is required' }
@@ -179,22 +212,33 @@ export async function createPerson(_prevState, formData) {
   if (diedResult.error) return { error: diedResult.error }
 
   const id = crypto.randomUUID()
-  db.insert(people).values({ id, name, born: bornResult.value, died: diedResult.value }).run()
+  db.insert(people).values({ id, treeId, name, born: bornResult.value, died: diedResult.value }).run()
 
-  revalidatePath('/')
-  return { error: null, ...getTreeData() }
+  const tree = getTree(treeId)
+  const rootPersonId = tree && tree.rootPersonId !== null ? tree.rootPersonId : id
+  if (tree && tree.rootPersonId === null) {
+    db.update(trees).set({ rootPersonId: id }).where(eq(trees.id, treeId)).run()
+  }
+
+  revalidatePath(`/trees/${treeId}`)
+  return { error: null, rootId: rootPersonId, ...getTreeData(treeId) }
 }
 
 // Deletes a person, unlinking (not cascading into) anyone they were
 // related to — their spouse, children, and parents all remain in the
 // tree, only the connections to this person are removed. See
 // specs/add-remove-people/spec.md.
-export async function deletePerson(personId) {
-  if (personId === rootId) {
+export async function deletePerson(treeId, personId) {
+  const tree = getTree(treeId)
+  if (personId === tree?.rootPersonId) {
     return { error: 'Cannot delete the root person.' }
   }
 
-  const person = db.select().from(people).where(eq(people.id, personId)).get()
+  const person = db
+    .select()
+    .from(people)
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+    .get()
   if (!person) {
     return { error: 'Person not found.' }
   }
@@ -204,23 +248,32 @@ export async function deletePerson(personId) {
   // violates the FK (foreign_keys=ON) before the person row itself goes.
   // See specs/profile-photo/spec.md.
   if (person.profilePhotoId) {
-    db.update(people).set({ profilePhotoId: null }).where(eq(people.id, personId)).run()
+    db.update(people)
+      .set({ profilePhotoId: null })
+      .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+      .run()
   }
 
-  const ownPhotos = db.select().from(photos).where(eq(photos.personId, personId)).all()
+  const ownPhotos = db
+    .select()
+    .from(photos)
+    .where(and(eq(photos.treeId, treeId), eq(photos.personId, personId)))
+    .all()
   for (const photo of ownPhotos) {
     await deletePhotoFile(photo.filePath)
   }
-  db.delete(photos).where(eq(photos.personId, personId)).run()
+  db.delete(photos).where(and(eq(photos.treeId, treeId), eq(photos.personId, personId))).run()
 
   // Unlinks this person from their own parents — harmless on its own,
   // doesn't touch the parents or any siblings.
-  db.delete(parentage).where(eq(parentage.childId, personId)).run()
+  db.delete(parentage).where(and(eq(parentage.treeId, treeId), eq(parentage.childId, personId))).run()
 
   const ownMarriages = db
     .select()
     .from(marriages)
-    .where(or(eq(marriages.spouse1Id, personId), eq(marriages.spouse2Id, personId)))
+    .where(
+      and(eq(marriages.treeId, treeId), or(eq(marriages.spouse1Id, personId), eq(marriages.spouse2Id, personId))),
+    )
     .all()
 
   for (const marriage of ownMarriages) {
@@ -232,7 +285,10 @@ export async function deletePerson(personId) {
       // remaining spouse — promote them into spouse1Id if that's the slot
       // being vacated, since spouse1Id can't be null.
       const update = isSpouse1 ? { spouse1Id: otherSpouseId, spouse2Id: null } : { spouse2Id: null }
-      db.update(marriages).set(update).where(eq(marriages.id, marriage.id)).run()
+      db.update(marriages)
+        .set(update)
+        .where(and(eq(marriages.treeId, treeId), eq(marriages.id, marriage.id)))
+        .run()
     } else {
       // This person was the only recorded spouse — nothing else can anchor
       // the marriage once they're gone. Any children lose their link to
@@ -240,21 +296,21 @@ export async function deletePerson(personId) {
       const marriagePhotos = db
         .select()
         .from(photos)
-        .where(eq(photos.marriageId, marriage.id))
+        .where(and(eq(photos.treeId, treeId), eq(photos.marriageId, marriage.id)))
         .all()
       for (const photo of marriagePhotos) {
         await deletePhotoFile(photo.filePath)
       }
-      db.delete(photos).where(eq(photos.marriageId, marriage.id)).run()
-      db.delete(parentage).where(eq(parentage.marriageId, marriage.id)).run()
-      db.delete(marriages).where(eq(marriages.id, marriage.id)).run()
+      db.delete(photos).where(and(eq(photos.treeId, treeId), eq(photos.marriageId, marriage.id))).run()
+      db.delete(parentage).where(and(eq(parentage.treeId, treeId), eq(parentage.marriageId, marriage.id))).run()
+      db.delete(marriages).where(and(eq(marriages.treeId, treeId), eq(marriages.id, marriage.id))).run()
     }
   }
 
-  db.delete(people).where(eq(people.id, personId)).run()
+  db.delete(people).where(and(eq(people.treeId, treeId), eq(people.id, personId))).run()
 
-  revalidatePath('/')
-  return { error: null, ...getTreeData() }
+  revalidatePath(`/trees/${treeId}`)
+  return { error: null, ...getTreeData(treeId) }
 }
 
 // Connects two existing people as child-of/parent-of/spouse-of, applying
@@ -264,13 +320,17 @@ export async function deletePerson(personId) {
 // `parent1Id`/`parent2Id` (child-of, no recorded parent yet),
 // `otherParentId` (child-of, one recorded parent), `childId` (parent-of),
 // or `spouseId` (spouse-of).
-export async function linkPerson(personId, _prevState, formData) {
+export async function linkPerson(treeId, personId, _prevState, formData) {
   const relationship = formData.get('relationship')?.toString() ?? ''
 
-  const person = db.select().from(people).where(eq(people.id, personId)).get()
+  const person = db
+    .select()
+    .from(people)
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+    .get()
   if (!person) return { error: 'Person not found.' }
 
-  const treeData = getTreeData()
+  const treeData = getTreeData(treeId)
   const { marriages: marriageRows, parentage: parentageRows } = treeData
 
   const personExists = (id) => Boolean(id) && id in treeData.people
@@ -294,12 +354,12 @@ export async function linkPerson(personId, _prevState, formData) {
       let marriageId
       if (parent2Id) {
         const existing = findMarriage(marriageRows, parent1Id, parent2Id)
-        marriageId = existing ? existing.id : createMarriage(marriageRows, parent1Id, parent2Id)
+        marriageId = existing ? existing.id : createMarriage(treeId, marriageRows, parent1Id, parent2Id)
       } else {
         const existing = findIncompleteMarriage(marriageRows, parent1Id)
-        marriageId = existing ? existing.id : createMarriage(marriageRows, parent1Id, null)
+        marriageId = existing ? existing.id : createMarriage(treeId, marriageRows, parent1Id, null)
       }
-      setChildMarriage(parentageRows, personId, marriageId)
+      setChildMarriage(treeId, parentageRows, personId, marriageId)
     } else {
       const otherParentId = formData.get('otherParentId')?.toString() ?? ''
       const knownParentId = state.knownParentId
@@ -309,11 +369,16 @@ export async function linkPerson(personId, _prevState, formData) {
 
       const existingPair = findMarriage(marriageRows, knownParentId, otherParentId)
       if (existingPair) {
-        setChildMarriage(parentageRows, personId, existingPair.id)
+        setChildMarriage(treeId, parentageRows, personId, existingPair.id)
       } else if (!marriageHasChildren(state.marriageId, parentageRows, personId)) {
-        fillGap(state.marriageId, otherParentId)
+        fillGap(treeId, state.marriageId, otherParentId)
       } else {
-        setChildMarriage(parentageRows, personId, createMarriage(marriageRows, knownParentId, otherParentId))
+        setChildMarriage(
+          treeId,
+          parentageRows,
+          personId,
+          createMarriage(treeId, marriageRows, knownParentId, otherParentId),
+        )
       }
     }
   } else if (relationship === 'parent-of') {
@@ -329,7 +394,12 @@ export async function linkPerson(personId, _prevState, formData) {
 
     if (state.state === 'none') {
       const existing = findIncompleteMarriage(marriageRows, personId)
-      setChildMarriage(parentageRows, childId, existing ? existing.id : createMarriage(marriageRows, personId, null))
+      setChildMarriage(
+        treeId,
+        parentageRows,
+        childId,
+        existing ? existing.id : createMarriage(treeId, marriageRows, personId, null),
+      )
     } else {
       const knownParentId = state.knownParentId
       if (knownParentId === personId) {
@@ -338,11 +408,16 @@ export async function linkPerson(personId, _prevState, formData) {
 
       const existingPair = findMarriage(marriageRows, knownParentId, personId)
       if (existingPair) {
-        setChildMarriage(parentageRows, childId, existingPair.id)
+        setChildMarriage(treeId, parentageRows, childId, existingPair.id)
       } else if (!marriageHasChildren(state.marriageId, parentageRows, childId)) {
-        fillGap(state.marriageId, personId)
+        fillGap(treeId, state.marriageId, personId)
       } else {
-        setChildMarriage(parentageRows, childId, createMarriage(marriageRows, knownParentId, personId))
+        setChildMarriage(
+          treeId,
+          parentageRows,
+          childId,
+          createMarriage(treeId, marriageRows, knownParentId, personId),
+        )
       }
     }
   } else if (relationship === 'spouse-of') {
@@ -356,16 +431,16 @@ export async function linkPerson(personId, _prevState, formData) {
 
     const existing = findIncompleteMarriage(marriageRows, personId)
     if (existing && !marriageHasChildren(existing.id, parentageRows, null)) {
-      fillGap(existing.id, spouseId)
+      fillGap(treeId, existing.id, spouseId)
     } else {
-      createMarriage(marriageRows, personId, spouseId)
+      createMarriage(treeId, marriageRows, personId, spouseId)
     }
   } else {
     return { error: 'Choose a relationship.' }
   }
 
-  revalidatePath('/')
-  return { error: null, ...getTreeData() }
+  revalidatePath(`/trees/${treeId}`)
+  return { error: null, ...getTreeData(treeId) }
 }
 
 // Removes a parent/child/spouse relationship `personId` has, without
@@ -379,13 +454,17 @@ export async function linkPerson(personId, _prevState, formData) {
 // `removeParentId` (parents, one or two values), `childId` (children), or
 // `spouseId` plus an optional `keepParentId` (spouse, required only when
 // that marriage has children).
-export async function unlinkPerson(personId, _prevState, formData) {
+export async function unlinkPerson(treeId, personId, _prevState, formData) {
   const category = formData.get('category')?.toString() ?? ''
 
-  const person = db.select().from(people).where(eq(people.id, personId)).get()
+  const person = db
+    .select()
+    .from(people)
+    .where(and(eq(people.treeId, treeId), eq(people.id, personId)))
+    .get()
   if (!person) return { error: 'Person not found.' }
 
-  const treeData = getTreeData()
+  const treeData = getTreeData(treeId)
   const { marriages: marriageRows, parentage: parentageRows } = treeData
 
   // The shared primitive: child `childId` was on `marriageId`; `keptParentId`
@@ -395,10 +474,10 @@ export async function unlinkPerson(personId, _prevState, formData) {
   function detachChildFromParent(childId, keptParentId) {
     if (keptParentId) {
       const existing = findIncompleteMarriage(marriageRows, keptParentId)
-      const newMarriageId = existing ? existing.id : createMarriage(marriageRows, keptParentId, null)
-      setChildMarriage(parentageRows, childId, newMarriageId)
+      const newMarriageId = existing ? existing.id : createMarriage(treeId, marriageRows, keptParentId, null)
+      setChildMarriage(treeId, parentageRows, childId, newMarriageId)
     } else {
-      db.delete(parentage).where(eq(parentage.childId, childId)).run()
+      db.delete(parentage).where(and(eq(parentage.treeId, treeId), eq(parentage.childId, childId))).run()
     }
   }
 
@@ -413,7 +492,7 @@ export async function unlinkPerson(personId, _prevState, formData) {
     }
 
     if (removeIds.length === marriage.spouses.length) {
-      db.delete(parentage).where(eq(parentage.childId, personId)).run()
+      db.delete(parentage).where(and(eq(parentage.treeId, treeId), eq(parentage.childId, personId))).run()
     } else {
       const keptId = marriage.spouses.find((id) => id !== removeIds[0])
       detachChildFromParent(personId, keptId)
@@ -442,21 +521,82 @@ export async function unlinkPerson(personId, _prevState, formData) {
         return { error: 'Choose which parent keeps the children.' }
       }
       const existing = findIncompleteMarriage(marriageRows, keepParentId)
-      const newMarriageId = existing ? existing.id : createMarriage(marriageRows, keepParentId, null)
-      children.forEach((row) => setChildMarriage(parentageRows, row.childId, newMarriageId))
+      const newMarriageId = existing ? existing.id : createMarriage(treeId, marriageRows, keepParentId, null)
+      children.forEach((row) => setChildMarriage(treeId, parentageRows, row.childId, newMarriageId))
     }
 
-    const marriagePhotos = db.select().from(photos).where(eq(photos.marriageId, marriage.id)).all()
+    const marriagePhotos = db
+      .select()
+      .from(photos)
+      .where(and(eq(photos.treeId, treeId), eq(photos.marriageId, marriage.id)))
+      .all()
     for (const photo of marriagePhotos) {
       await deletePhotoFile(photo.filePath)
     }
-    db.delete(photos).where(eq(photos.marriageId, marriage.id)).run()
-    db.delete(parentage).where(eq(parentage.marriageId, marriage.id)).run()
-    db.delete(marriages).where(eq(marriages.id, marriage.id)).run()
+    db.delete(photos).where(and(eq(photos.treeId, treeId), eq(photos.marriageId, marriage.id))).run()
+    db.delete(parentage).where(and(eq(parentage.treeId, treeId), eq(parentage.marriageId, marriage.id))).run()
+    db.delete(marriages).where(and(eq(marriages.treeId, treeId), eq(marriages.id, marriage.id))).run()
   } else {
     return { error: 'Choose what to unlink.' }
   }
 
+  revalidatePath(`/trees/${treeId}`)
+  return { error: null, ...getTreeData(treeId) }
+}
+
+// --- Tree-level mutations — see specs/multiple_trees/spec.md "Mutations" ---
+
+export async function createTree(_prevState, formData) {
+  const name = formData.get('name')?.toString().trim() ?? ''
+  if (!name) {
+    return { error: 'Name is required', tree: null }
+  }
+
+  const id = crypto.randomUUID()
+  db.insert(trees).values({ id, name, ownerId: CURRENT_ACCOUNT_ID, rootPersonId: null, createdAt: new Date() }).run()
   revalidatePath('/')
-  return { error: null, ...getTreeData() }
+  return { error: null, tree: { id, name } }
+}
+
+export async function renameTree(treeId, _prevState, formData) {
+  const name = formData.get('name')?.toString().trim() ?? ''
+  if (!name) {
+    return { error: 'Name is required' }
+  }
+
+  const tree = getTree(treeId)
+  if (!tree || tree.ownerId !== CURRENT_ACCOUNT_ID) {
+    return { error: 'Tree not found.' }
+  }
+
+  db.update(trees).set({ name }).where(eq(trees.id, treeId)).run()
+  revalidatePath('/')
+  return { error: null }
+}
+
+export async function deleteTree(treeId) {
+  const tree = getTree(treeId)
+  if (!tree || tree.ownerId !== CURRENT_ACCOUNT_ID) {
+    return { error: 'Tree not found.' }
+  }
+
+  // Clear every person's profilePhotoId before their photos are deleted
+  // below — same FK-ordering reason deletePerson/deletePersonPhoto already
+  // guard against (foreign_keys=ON): dropping a photos row that's still
+  // someone's profile photo would violate the FK. See
+  // specs/profile-photo/spec.md and specs/multiple_trees/spec.md.
+  db.update(people).set({ profilePhotoId: null }).where(eq(people.treeId, treeId)).run()
+
+  const treePhotos = db.select().from(photos).where(eq(photos.treeId, treeId)).all()
+  for (const photo of treePhotos) {
+    await deletePhotoFile(photo.filePath)
+  }
+  db.delete(photos).where(eq(photos.treeId, treeId)).run()
+  db.delete(parentage).where(eq(parentage.treeId, treeId)).run()
+  db.delete(marriages).where(eq(marriages.treeId, treeId)).run()
+  db.delete(people).where(eq(people.treeId, treeId)).run()
+  db.delete(trees).where(eq(trees.id, treeId)).run()
+
+  revalidatePath('/')
+  return { error: null }
 }
