@@ -31,3 +31,20 @@ variable "github_repository" {
   type        = string
   default     = "https://github.com/andradadimitriu/famtree"
 }
+
+variable "github_access_token" {
+  description = "GitHub personal access token (classic, admin:repo_hook scope) Amplify uses to connect the repo. Set via TF_VAR_github_access_token, never commit it."
+  type        = string
+  sensitive   = true
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly spend, for the whole AWS account, that the budget alert is based on."
+  type        = string
+  default     = "5"
+}
+
+variable "budget_alert_email" {
+  description = "Address that receives budget alerts. Set via TF_VAR_budget_alert_email, never commit it."
+  type        = string
+}

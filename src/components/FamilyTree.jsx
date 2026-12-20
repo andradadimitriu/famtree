@@ -5,6 +5,7 @@ import * as d3 from 'd3'
 import { buildFamilyTree, findDisconnectedGroups } from '../data/familyGraph'
 import { formatPartialDate } from '../lib/partialDate'
 import { createPerson } from '../db/actions'
+import { thumbnailUrl } from '../lib/photoUrl'
 import PersonPanel from './PersonPanel'
 import './FamilyTree.css'
 
@@ -263,7 +264,7 @@ function PersonAvatar({ url }) {
         <rect x={PHOTO_X} y={PHOTO_Y} width={PHOTO_WIDTH} height={PHOTO_HEIGHT} rx={4} />
       </clipPath>
       <image
-        href={url}
+        href={thumbnailUrl(url)}
         x={PHOTO_X}
         y={PHOTO_Y}
         width={PHOTO_WIDTH}

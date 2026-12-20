@@ -147,8 +147,11 @@ resource "aws_cognito_user_pool_client" "web" {
 }
 
 # --- Photo storage ---
+# Account id appended because bucket names are unique across all of AWS.
+data "aws_caller_identity" "current" {}
+
 resource "aws_s3_bucket" "photos" {
-  bucket = "famtree-photos-${var.env}"
+  bucket = "famtree-photos-${var.env}-${data.aws_caller_identity.current.account_id}"
 }
 
 # Private: app/photos/[id]/route.js fetches server-side (today via
@@ -188,26 +191,32 @@ resource "aws_iam_role_policy" "amplify_ssr" {
         Action   = ["cognito-idp:AdminGetUser", "cognito-idp:AdminInitiateAuth"]
         Resource = aws_cognito_user_pool.famtree.arn
       },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = aws_ssm_parameter.cognito_client_secret.arn
+      },
     ]
   })
 }
 
 # --- Secrets ---
-resource "aws_secretsmanager_secret" "cognito_client_secret" {
-  name = "famtree/${var.env}/cognito-client-secret"
-}
-
-resource "aws_secretsmanager_secret_version" "cognito_client_secret" {
-  secret_id     = aws_secretsmanager_secret.cognito_client_secret.id
-  secret_string = aws_cognito_user_pool_client.web.client_secret
+resource "aws_ssm_parameter" "cognito_client_secret" {
+  name  = "/famtree/${var.env}/cognito-client-secret"
+  type  = "SecureString"
+  tier  = "Standard"
+  value = aws_cognito_user_pool_client.web.client_secret
 }
 ```
 
 ## Secrets
 
 Just the one value: `aws_cognito_user_pool_client.web`'s generated
-`client_secret`, written into Secrets Manager rather than left in
-Terraform state output or a committed file. Nothing else needs a stored
+`client_secret`, written into an SSM Parameter Store `SecureString`
+rather than exposed as a Terraform output or committed to a file. (It is
+still present in Terraform state, so state must stay private.) Parameter
+Store over Secrets Manager because standard parameters are free and the
+secret doesn't need automatic rotation. Nothing else needs a stored
 secret — DynamoDB and S3 access are both IAM-based (the `amplify_ssr`
 role above), not password/connection-string driven.
 

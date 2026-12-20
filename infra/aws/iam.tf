@@ -1,13 +1,8 @@
 # See specs/aws provisioning/aws provisioning — IAM.
 #
 # Trust policy: this role is assumed by Amplify's SSR compute, the only
-# thing that needs to read/write DynamoDB and S3 or call Cognito. Note:
-# wiring this role to an Amplify app's actual SSR compute execution
-# isn't exposed as a plain Terraform attribute as of provider ~> 5.0 for
-# every Amplify platform setting — confirm against the current
-# `aws_amplify_app`/compute-role docs before relying on this being fully
-# automated; it may need a one-time manual association in the Amplify
-# console even with this role already provisioned by Terraform.
+# thing that needs to read/write DynamoDB and S3 or call Cognito. Attached
+# to each branch by `terraform_data.branch_compute_role` in hosting.tf.
 data "aws_iam_policy_document" "amplify_assume" {
   statement {
     effect  = "Allow"
@@ -44,6 +39,8 @@ resource "aws_iam_role_policy" "amplify_ssr" {
           "dynamodb:Query",
           "dynamodb:UpdateItem",
           "dynamodb:DeleteItem",
+          "dynamodb:BatchWriteItem",
+          "dynamodb:ConditionCheckItem",
         ]
         Resource = [
           aws_dynamodb_table.tree_data[each.key].arn,
@@ -59,6 +56,11 @@ resource "aws_iam_role_policy" "amplify_ssr" {
         Effect   = "Allow"
         Action   = ["cognito-idp:AdminGetUser", "cognito-idp:AdminInitiateAuth"]
         Resource = aws_cognito_user_pool.famtree[each.key].arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = aws_ssm_parameter.cognito_client_secret[each.key].arn
       },
     ]
   })

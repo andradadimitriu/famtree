@@ -5,19 +5,63 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import sharp from 'sharp'
 
-export const UPLOADS_DIR = path.join(process.cwd(), 'data', 'uploads')
+// Overridable so tests never touch the real uploads.
+export const UPLOADS_DIR = process.env.FAMTREE_UPLOADS_DIR ?? path.join(process.cwd(), 'data', 'uploads')
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true })
 
 // Resolves a photo's stored relative path to an absolute path on disk,
 // rejecting anything that would escape the uploads directory.
 export function resolvePhotoPath(filePath) {
-  const absolute = path.join(UPLOADS_DIR, filePath)
+  const absolute = path.join(/* turbopackIgnore: true */ UPLOADS_DIR, filePath)
   if (absolute !== UPLOADS_DIR && !absolute.startsWith(UPLOADS_DIR + path.sep)) {
     throw new Error(`Invalid photo path: ${filePath}`)
   }
   return absolute
+}
+
+// Length of a thumbnail's short side, in pixels. Thumbnails are always
+// shown cropped to fill a small box, so the short side is what limits
+// sharpness; this leaves room for high-density screens and tree zoom.
+const THUMBNAIL_SIZE = 480
+
+function thumbnailPathFor(filePath) {
+  return resolvePhotoPath(`${filePath}.thumb.webp`)
+}
+
+async function createThumbnail(filePath) {
+  const thumbnail = await sharp(resolvePhotoPath(filePath))
+    .autoOrient() // phone photos store rotation as metadata, which WebP output drops
+    .resize(THUMBNAIL_SIZE, THUMBNAIL_SIZE, { fit: 'outside', withoutEnlargement: true })
+    .webp({ quality: 80 })
+    .toBuffer()
+  await fs.promises.writeFile(thumbnailPathFor(filePath), thumbnail)
+  return thumbnail
+}
+
+// `turbopackIgnore` stops the build bundling the whole project because
+// these paths are only known at runtime.
+export async function readPhoto(filePath) {
+  return { data: await fs.promises.readFile(/* turbopackIgnore: true */ resolvePhotoPath(filePath)), type: mimeTypeFor(filePath) }
+}
+
+// Creates the thumbnail if it's missing, which covers photos uploaded
+// before thumbnails existed. Falls back to the original if the image
+// can't be processed. See specs/todo/cost-saving/spec.md.
+export async function readThumbnail(filePath) {
+  try {
+    return { data: await fs.promises.readFile(/* turbopackIgnore: true */ thumbnailPathFor(filePath)), type: 'image/webp' }
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+  }
+  try {
+    return { data: await createThumbnail(filePath), type: 'image/webp' }
+  } catch (err) {
+    console.error(`Could not create a thumbnail for ${filePath}`, err)
+    return readPhoto(filePath)
+  }
 }
 
 const MIME_TYPES = {
@@ -60,9 +104,16 @@ export async function savePhotoFile(personId, file) {
   const filename = `${personId}-${Date.now()}-${crypto.randomUUID()}${ext}`
   const buffer = Buffer.from(await file.arrayBuffer())
   await fs.promises.writeFile(resolvePhotoPath(filename), buffer)
+  try {
+    await createThumbnail(filename)
+  } catch (err) {
+    // The upload itself succeeded; readThumbnail falls back to the original.
+    console.error(`Could not create a thumbnail for ${filename}`, err)
+  }
   return filename
 }
 
 export async function deletePhotoFile(filePath) {
   await fs.promises.rm(resolvePhotoPath(filePath), { force: true })
+  await fs.promises.rm(thumbnailPathFor(filePath), { force: true })
 }

@@ -31,6 +31,7 @@ import {
 } from '../db/actions'
 import { formatPartialDate, parsePartialDate } from '../lib/partialDate'
 import { getParentState, findMarriage } from '../lib/parentState'
+import { thumbnailUrl } from '../lib/photoUrl'
 import './PersonPanel.css'
 
 const noopAction = async (state) => state
@@ -45,7 +46,7 @@ function PersonAvatar({ url, size = 'md' }) {
   if (!url) return null
   return (
     <span className={`person-panel__avatar person-panel__avatar--${size}`}>
-      <img src={url} alt="" />
+      <img src={thumbnailUrl(url)} alt="" />
     </span>
   )
 }
@@ -612,7 +613,7 @@ export default function PersonPanel({
                                 onClick={() => stageProfilePhoto({ id: photo.id, url: photo.url })}
                                 aria-label="Use this photo as profile photo"
                               >
-                                <img src={photo.url} alt={photo.caption ?? ''} />
+                                <img src={thumbnailUrl(photo.url)} alt={photo.caption ?? ''} />
                               </button>
                             ))}
                           </div>
@@ -748,7 +749,7 @@ export default function PersonPanel({
                   {details.photos.length === 0 && <p className="person-panel__empty">No photos yet.</p>}
                   {details.photos.map((photo) => (
                     <div className="person-panel__photo" key={photo.id}>
-                      <img src={photo.url} alt={photo.caption ?? ''} />
+                      <img src={thumbnailUrl(photo.url)} alt={photo.caption ?? ''} />
                       <form action={deletePersonPhoto.bind(null, treeId, photo.id)}>
                         <button type="submit" className="person-panel__photo-delete" aria-label="Delete photo">
                           ×

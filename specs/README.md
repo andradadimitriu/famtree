@@ -21,3 +21,6 @@ as a feature grows.
 - [multiple_trees](multiple_trees/spec.md) — an account can own more than one tree, with a header switcher + create/rename/delete, no auth yet
 - [profile-photo](profile-photo/spec.md) — a designated profile photo per person (upload new or pick from their existing gallery), shown as an avatar on tree cards and the panel header
 - [vercel provisioning](vercel/vercel%20provisioning) — Terraform-managed Vercel project (dev/prod envs, Blob for photos, Supabase for DB + auth), staying on the Hobby plan
+- [cost-saving](todo/cost-saving/spec.md) — to-dos for keeping the AWS bill low: budget alert, photo thumbnails and caching, optional dev auto-build off, plus prod database recovery
+- [photo-access](todo/photo-access/spec.md) — to-do before going online: check that the signed-in user may see a photo before serving it
+- [aws-app-code](todo/aws-app-code/spec.md) — to-do: move the app from SQLite and local disk to DynamoDB and S3 so it can run on Amplify (login deferred)

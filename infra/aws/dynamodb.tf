@@ -14,6 +14,11 @@ resource "aws_dynamodb_table" "tree_data" {
   hash_key     = "treeId"
   range_key    = "sortKey"
 
+  # Lets prod be restored to any point in the last 35 days.
+  point_in_time_recovery {
+    enabled = each.key == "prod"
+  }
+
   attribute {
     name = "treeId"
     type = "S"
@@ -37,6 +42,11 @@ resource "aws_dynamodb_table" "trees" {
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "ownerId"
   range_key    = "id"
+
+  # Lets prod be restored to any point in the last 35 days.
+  point_in_time_recovery {
+    enabled = each.key == "prod"
+  }
 
   attribute {
     name = "ownerId"

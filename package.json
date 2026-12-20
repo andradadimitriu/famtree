@@ -14,6 +14,8 @@
     "db:seed": "node src/db/seed.js"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1194.0",
+    "@aws-sdk/lib-dynamodb": "^3.1194.0",
     "@mdxeditor/editor": "^4.3.1",
     "better-sqlite3": "^13.0.3",
     "d3": "^7.9.0",
@@ -21,7 +23,8 @@
     "next": "^16.3.5",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/react": "^19.2.18",

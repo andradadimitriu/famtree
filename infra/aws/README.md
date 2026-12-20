@@ -9,13 +9,19 @@ Amplify app/branches, plus `dev`/`prod` copies of everything else
 
 - An AWS account with credentials available to Terraform (e.g.
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, or an SSO profile).
-- The GitHub repo authorized with Amplify's GitHub integration, so
-  `aws_amplify_app`'s `repository` can actually be connected.
+- The AWS CLI installed, as Terraform calls it for one step.
+- The Amplify GitHub App for your region installed on the repo:
+  `https://github.com/apps/aws-amplify-<region>/installations/new`
+  (the default region is `eu-north-1`).
+- A GitHub personal access token (classic) with the `admin:repo_hook`
+  scope, passed as `TF_VAR_github_access_token`. Never commit it.
 
 ## Usage
 
 ```sh
 terraform init
+read -rs TF_VAR_github_access_token && export TF_VAR_github_access_token # paste token, press Enter
+export TF_VAR_budget_alert_email=<you@example.com>
 terraform plan   -var 'github_repository=https://github.com/<you>/famtree'
 terraform apply  -var 'github_repository=https://github.com/<you>/famtree'
 ```
@@ -25,10 +31,10 @@ environment — the defaults are placeholders.
 
 ## Known gaps
 
-- Wiring the `amplify_ssr` IAM role to Amplify's actual SSR compute
-  execution isn't confirmed as a plain Terraform attribute on
-  `aws_amplify_app` — see the comment in `iam.tf`. May need a manual
-  check/association in the Amplify console after applying.
+- The AWS provider can't set a role per Amplify branch, so `hosting.tf`
+  does it with the AWS CLI. If a branch's role is changed by hand, run
+  `terraform apply -replace='terraform_data.branch_compute_role["dev"]'`
+  (or `["prod"]`) to restore it.
 - Migrating existing data into these tables is a separate script, not
   part of this config — see
   [specs/aws provisioning/data migration](../../specs/aws%20provisioning/data%20migration).

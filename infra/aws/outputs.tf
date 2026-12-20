@@ -11,7 +11,7 @@ output "amplify_default_domains" {
 }
 
 output "cognito_user_pool_client_ids" {
-  description = "App Client id per environment, for the app's auth config (not sensitive — pairs with the secret in Secrets Manager)."
+  description = "App Client id per environment, for the app's auth config (not sensitive — pairs with the secret in SSM Parameter Store)."
   value       = { for env, client in aws_cognito_user_pool_client.web : env => client.id }
 }
 
