@@ -2,7 +2,7 @@
 // shape queries.js's getTreeData() returns (`marriages: [{ id, spouses
 // }]`, `parentage: [{ marriageId, childId }]`). Shared by PersonPanel (to
 // decide which "Link to" dropdowns to show and how to filter them) and
-// linkPerson (to validate server-side) — one implementation of the rule,
+// treeChanges.js (to validate server-side) — one implementation of the rule,
 // not two that could drift apart. See specs/link-relationships/spec.md.
 export function getParentState(personId, marriages, parentage) {
   const row = parentage.find((p) => p.childId === personId)
@@ -17,7 +17,7 @@ export function getParentState(personId, marriages, parentage) {
 
 // An existing marriage whose spouses are exactly `{idA, idB}`, in either
 // order, or undefined. The "never duplicate a marriage" rule every
-// linkPerson branch applies before creating or filling one.
+// planLink branch applies before creating or filling one.
 export function findMarriage(marriages, idA, idB) {
   return marriages.find(
     (m) =>

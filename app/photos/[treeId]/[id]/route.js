@@ -1,12 +1,10 @@
-import { eq } from 'drizzle-orm'
-import { db } from '../../../src/db/client'
-import { photos } from '../../../src/db/schema'
-import { readPhoto, readThumbnail } from '../../../src/storage/photos'
+import { getPhoto, getTree } from '../../../../src/db/queries'
+import { readPhoto, readThumbnail } from '../../../../src/storage/photos'
 
 // `?size=thumb` serves a small version — see src/lib/photoUrl.js.
 export async function GET(request, { params }) {
-  const { id } = await params
-  const photo = db.select().from(photos).where(eq(photos.id, Number(id))).get()
+  const { treeId, id } = await params
+  const photo = (await getTree(treeId)) && (await getPhoto(treeId, id))
   if (!photo) return new Response('Not found', { status: 404 })
 
   const wantsThumbnail = request.nextUrl.searchParams.get('size') === 'thumb'

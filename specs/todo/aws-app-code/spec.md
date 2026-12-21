@@ -20,8 +20,6 @@ Related specs:
 
 - [aws provisioning](../../aws%20provisioning/aws%20provisioning): the AWS
   resources and DynamoDB data model this builds on.
-- [data migration](../../aws%20provisioning/data%20migration): copying
-  existing data across. Needs the changes listed under "Data migration".
 - [photo-access](../photo-access/spec.md): deferred with
   login. This spec only prepares the photo URL and the shared check.
 - [accounts-and-trees](../../accounts-and-trees/spec.md): its Auth.js and
@@ -34,6 +32,7 @@ Related specs:
 | Database code | DynamoDB everywhere; remove SQLite and Drizzle | One implementation to maintain and test |
 | Local development | DynamoDB Local and an S3-compatible server, run with Docker Compose | Works offline and is free; same code path as AWS |
 | Photo uploads | Browser uploads straight to S3 | Amplify limits requests to 6 MB; photos can be 15 MB |
+| Existing data | Not moved; AWS starts empty | The current local data doesn't need keeping on AWS |
 | Users and access | Later; keep the single hard-coded account for now | Lets storage move first |
 
 ## 1. Deployment basics
@@ -50,13 +49,16 @@ Prove the plumbing with a small page before converting anything.
 - [x] Add the DynamoDB permissions the code below needs: `ConditionCheckItem`
   and `BatchWriteItem`.
 - [x] Add `/api/health`, which reads both tables and returns the environment
-  name. It is a route because the root layout still opens SQLite.
-- [ ] Apply the Terraform, deploy dev, and check that `/api/health` returns
+  name.
+- [x] Apply the Terraform, deploy dev, and check that `/api/health` returns
   `{"status":"ok","environment":"dev"}`. This proves the role and settings
   work on Amplify, with no access keys in the app.
+  Confirmed on 2026-12-20.
+- [ ] Get server logs into CloudWatch. No log group existed for the app
+  after the first deploy, so errors on the deployed site can't be seen yet.
 
-Until the database work is done, the rest of the deployed site isn't
-expected to work.
+Until the photos work is done, photos can't be uploaded on the deployed
+site.
 
 AWS's current documentation describes a newer version of Amplify whose
 roles and settings differ from the app Terraform creates. Check which one a
@@ -70,44 +72,49 @@ return shapes, but reads become async. Callers to update: `app/layout.js`,
 
 `trees` items use `CURRENT_ACCOUNT_ID` as their `ownerId` for now.
 
-- [ ] Add one `requireTree(treeId)` helper that loads the tree for the
-  current account and fails if it isn't found. Call it first in the tree
-  page, its `generateMetadata`, every action that takes a `treeId`, and the
-  photo route. It protects nothing while there is one account, but adding
-  login later then changes one helper instead of every caller.
+- [x] Look trees up for the current account only, in one place: `getTree` in
+  `src/db/queries.js`, or `requireTree`, which fails if there is no such
+  tree. The tree page, its `generateMetadata`, every action that takes a
+  `treeId` and the photo route use one of them. Adding login later then
+  changes one function instead of every caller.
 
 ### Reading
 
-- [ ] Load a tree with one `Query` on `treeId`, split by sort key prefix.
-- [ ] Follow `LastEvaluatedKey` until there are no more pages. A query
+- [x] Load a tree with one `Query` on `treeId`, split by sort key prefix.
+- [x] Follow `LastEvaluatedKey` until there are no more pages. A query
   returns at most 1 MB, so a tree with long bios would otherwise silently
   lose people.
-- [ ] Use consistent reads, because actions return the tree straight after
+- [x] Use consistent reads, because actions return the tree straight after
   changing it.
-- [ ] Sort `listTrees` by `createdAt` in code; its sort key is `id`.
+- [x] Return siblings in the order they were added, as SQLite did. Sort keys
+  would put them in id order, so parentage items have an `addedAt`, which a
+  child keeps when moved to another marriage.
+- [x] Sort `listTrees` by `createdAt` in code; its sort key is `id`.
 
 ### Writing
 
-SQLite currently enforces rules that DynamoDB doesn't:
+SQLite enforced rules that DynamoDB doesn't:
 
-- [ ] Write changes that touch several items with `TransactWriteItems`, so a
+- [x] Write changes that touch several items with `TransactWriteItems`, so a
   failure can't leave a tree half changed. This covers `createPerson`,
   `deletePerson`, `linkPerson` and `unlinkPerson`.
-- [ ] Add a `version` number to each `trees` item. Structural changes read
+- [x] Add a `version` number to each `trees` item. Structural changes read
   it, then increase it in the same transaction on condition that it hasn't
   changed, and retry if it has. This stops two simultaneous edits giving a
   child two sets of parents or linking to someone just deleted.
-- [ ] Moving a child to another marriage deletes one parentage item and
+- [x] Moving a child to another marriage deletes one parentage item and
   creates another, because `marriageId` is part of the key. It can't be an
   update as it is today.
-- [ ] Make updates conditional on the item existing. DynamoDB otherwise
+- [x] Make updates conditional on the item existing. DynamoDB otherwise
   creates it, so editing a deleted person would bring back a broken one.
-- [ ] Work out the resulting tree in memory before writing. `linkPerson` and
-  `unlinkPerson` mix reads, decisions and writes today; move the decisions
-  into plain functions that return a list of changes.
-- [ ] Handle a transaction's limit of 100 items. Return a clear error rather
+- [x] Separate decisions from writes. `src/lib/treeChanges.js` decides what
+  `linkPerson`, `unlinkPerson` and `deletePerson` change and returns a list;
+  `src/db/changeTree.js` saves it in one transaction. Its
+  `setParents` change carries the old `marriageId`, needed to delete the
+  old item.
+- [x] Handle a transaction's limit of 100 items. Return a clear error rather
   than splitting a change that must be all-or-nothing.
-- [ ] `deleteTree` can exceed that limit, so delete in batches and remove
+- [x] `deleteTree` can exceed that limit, so delete in batches and remove
   the `trees` item last. If it fails partway, the tree is still listed and
   can be deleted again.
 
@@ -141,58 +148,41 @@ SQLite currently enforces rules that DynamoDB doesn't:
   [cost-saving](../cost-saving/spec.md) keeps working.
 - [ ] Never serve originals through the app. If a download is wanted later,
   redirect to a short-lived S3 link.
-- [ ] Give photos generated ids (ULIDs) instead of counting up.
+- [x] Give photos generated ids that sort by upload time, instead of
+  counting up. Done with the database, as was moving the URL to
+  `/photos/{treeId}/{id}`.
 
 Deleting a photo removes its database item first, then its files. A failure
 then leaves an unused file rather than a broken photo.
 
 ## 4. Local development and tests
 
-- [ ] Add a Docker Compose file for DynamoDB Local and the S3-compatible
-  server, and a script that creates the tables and bucket.
-- [ ] Convert `db:seed`, and remove `db:generate` and `db:migrate`.
-- [ ] Move the existing database tests to DynamoDB Local, using a new
+- [x] Add a Docker Compose file for DynamoDB Local, and a script that creates
+  the tables (`npm run db:up`).
+- [ ] Add the S3-compatible server and its bucket, with the photos work.
+- [x] Convert `db:seed`, and remove `db:generate` and `db:migrate`.
+- [x] Move the existing database tests to DynamoDB Local, using a new
   `treeId` per test. Keep what they check unchanged: they show the
   conversion didn't alter behaviour.
-- [ ] Add tests for a missing tree on every action, two simultaneous edits, a failed transaction, and a tree larger than 1 MB.
-
-## 5. Data migration
-
-Changes needed in the [data migration](../../aws%20provisioning/data%20migration)
-spec:
-
-- [ ] Skip creating Cognito users for now, and keep the existing `ownerId`.
-- [ ] Rewrite photo links inside bios. Bios store `/photos/{id}` in their
-  Markdown, and those links break when the URL changes.
-- [ ] Give each photo its new id, and use it in `profilePhotoId` too.
-- [ ] Create the thumbnail and display version of every photo.
-- [ ] Set the starting `version` on each `trees` item.
-- [ ] Afterwards, compare the number of people, marriages, parentage links
-  and photos with the SQLite file.
-
-The old SQLite file is the backup, so keep it. Converting the code must
-therefore leave the migration script able to read it, even once the app no
-longer uses SQLite.
+- [x] Add tests for a missing tree on every action, two simultaneous edits, a failed transaction, and a tree larger than 1 MB.
 
 ## Order of work
 
-Each step can be merged on its own. SQLite keeps working until step 3.
+Each step can be merged on its own.
 
-1. **Deployment basics** (section 1).
-2. **Separate decisions from writes** in `linkPerson`, `unlinkPerson` and
+1. **Deployment basics** (section 1; done except server logs).
+2. **Separate decisions from writes** (done) in `linkPerson`, `unlinkPerson` and
    `deletePerson`, still on SQLite and checked by the existing tests. This
    is the riskiest logic, so change it while everything else is familiar.
-3. **Database**, with local development and tests.
+3. **Database** (done; still to be checked on the deployed dev site), with
+   local development and tests.
 4. **Photos.**
-5. **Migration**, rehearsed on dev with sample data. Run it on prod with
-   real data only once login and access are done.
 
 ## Done when
 
 - [ ] The app runs on Amplify with no SQLite and no local file storage.
 - [ ] A 15 MB phone photo uploads on the deployed site.
 - [ ] Data survives a new deployment.
-- [ ] Existing trees, bios and photos look the same after a rehearsed migration.
 
 ## Later: login and access
 
@@ -214,6 +204,7 @@ these are the points to carry over:
 
 ## Out of scope
 
+- Moving existing SQLite data and photos to AWS.
 - Users, login and access control (see above).
 - Sharing trees, guest accounts and Google sign-in.
 - A custom domain.

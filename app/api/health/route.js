@@ -1,6 +1,5 @@
 // Checks that the deployed app has its settings and can read both DynamoDB
-// tables with its own IAM role. A route rather than a page because the root
-// layout still opens SQLite. See specs/todo/aws-app-code/spec.md.
+// tables with its own IAM role. See specs/todo/aws-app-code/spec.md.
 
 import { QueryCommand } from '@aws-sdk/lib-dynamodb'
 import { awsConfig } from '../../../src/aws/config'

@@ -12,8 +12,8 @@ export const metadata = {
 // reasoning app/page.js already gives for the tree data itself.
 export const dynamic = 'force-dynamic'
 
-export default function RootLayout({ children }) {
-  const trees = listTrees()
+export default async function RootLayout({ children }) {
+  const trees = await listTrees()
 
   return (
     <html lang="en">

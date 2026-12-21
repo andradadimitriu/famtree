@@ -45,7 +45,7 @@ mutations — unlike embedding them inside one bigger item):
 |---|---|---|---|
 | Person | `PERSON#{id}` | `PERSON#eleanor-whitfield` | `name`, `born`, `died`, `bio`, `profilePhotoId` |
 | Marriage | `MARRIAGE#{id}` | `MARRIAGE#eleanor-whitfield-thomas-whitfield` | `spouse1Id`, `spouse2Id` |
-| Parentage | `PARENTAGE#{marriageId}#{childId}` | `PARENTAGE#eleanor-whitfield-thomas-whitfield#margaret-whitfield` | none beyond the key itself — `marriageId`/`childId` are kept as their own fields too (see below), the sort key just also glues them together |
+| Parentage | `PARENTAGE#{marriageId}#{childId}` | `PARENTAGE#eleanor-whitfield-thomas-whitfield#margaret-whitfield` | `addedAt`, which keeps siblings in order — `marriageId`/`childId` are kept as their own fields too (see below), the sort key just also glues them together |
 | Photo | `PHOTO#{id}` (id generated, e.g. a ULID — DynamoDB has no autoincrement) | `PHOTO#01HXYZ...` | `personId`, `marriageId`, `filePath` → becomes the S3 object key, `caption`, `takenDate` (planned improvement over the live schema's plain `takenYear` integer — a partial-precision text field like `born`/`died` already use, `"1930"`/`"1930-06"`/`"1930-06-15"` — not implemented in the live app yet) |
 
 A `Query(PK=treeId)` returns all four entity types interleaved, sorted by

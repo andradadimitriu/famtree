@@ -1,5 +1,8 @@
 # famtree — Spec
 
+The database part was replaced by DynamoDB in December 2026: see
+[aws-app-code](../todo/aws-app-code/spec.md). Photos are still on local disk.
+
 ## Summary
 
 Move the family data out of the static `familyData.js` module (per

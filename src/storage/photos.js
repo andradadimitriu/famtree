@@ -1,6 +1,6 @@
 // The one boundary that knows about absolute filesystem paths for
 // uploaded photos — everywhere else deals only with the relative
-// `filePath` stored in the `photos` table. See specs/persistence/spec.md.
+// `filePath` stored with each photo. See specs/persistence/spec.md.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -9,8 +9,6 @@ import sharp from 'sharp'
 
 // Overridable so tests never touch the real uploads.
 export const UPLOADS_DIR = process.env.FAMTREE_UPLOADS_DIR ?? path.join(process.cwd(), 'data', 'uploads')
-
-fs.mkdirSync(UPLOADS_DIR, { recursive: true })
 
 // Resolves a photo's stored relative path to an absolute path on disk,
 // rejecting anything that would escape the uploads directory.
@@ -87,7 +85,7 @@ const ALLOWED_UPLOAD_TYPES = {
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 // Validates and writes an uploaded photo `File` to disk, returning the
-// relative path to store in the `photos` table. See
+// relative path to store with the photo. See
 // specs/person-details/spec.md.
 export async function savePhotoFile(personId, file) {
   if (!(file instanceof File) || file.size === 0) {
@@ -103,6 +101,8 @@ export async function savePhotoFile(personId, file) {
 
   const filename = `${personId}-${Date.now()}-${crypto.randomUUID()}${ext}`
   const buffer = Buffer.from(await file.arrayBuffer())
+  // Not on import: Amplify can't write here, and must still load this file.
+  await fs.promises.mkdir(UPLOADS_DIR, { recursive: true })
   await fs.promises.writeFile(resolvePhotoPath(filename), buffer)
   try {
     await createThumbnail(filename)

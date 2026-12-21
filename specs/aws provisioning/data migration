@@ -1,5 +1,9 @@
 # Data migration — Spec
 
+**Not needed (decided 2026-12-21).** Existing SQLite data won't be moved;
+the AWS tables start empty. Kept for reference only, and not updated for
+later changes to the AWS plan.
+
 ## Summary
 
 A one-off script that moves the live app's existing SQLite data (via

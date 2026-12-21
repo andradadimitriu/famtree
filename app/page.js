@@ -7,8 +7,8 @@ import { listTrees } from '../src/db/queries'
 // one if there are none yet.
 export const dynamic = 'force-dynamic'
 
-export default function Home() {
-  const trees = listTrees()
+export default async function Home() {
+  const trees = await listTrees()
   if (trees.length > 0) {
     redirect(`/trees/${trees[0].id}`)
   }

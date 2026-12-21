@@ -1,13 +1,11 @@
-// One-time seed: inserts the sample family (previously hand-written in
-// src/data/familyData.js) into the SQLite tables. Re-running it is safe —
-// it clears the three tables first. See specs/persistence/spec.md. Seeds
-// into the current account's first tree, creating one if none exists yet
-// — see specs/multiple_trees/spec.md.
+// Fills the current account's newest tree with a sample family, creating a
+// tree if there is none. Replaces everything already in that tree. See
+// specs/persistence/spec.md. Run with `npm run db:seed`, which uses
+// DynamoDB Local.
 
-import { eq } from 'drizzle-orm'
-import { db } from './client.js'
-import { accounts, people, marriages, parentage, trees } from './schema.js'
-import { CURRENT_ACCOUNT_ID, listTrees } from './queries.js'
+import { batchWrite, deleteRows, loadRows, marriageKey, parentageKey, personKey } from './items.js'
+import { insertTree, updateTree } from './changeTree.js'
+import { listTrees } from './queries.js'
 
 const peopleData = {
   'eleanor-whitfield': { name: 'Eleanor Whitfield', born: '1930' },
@@ -91,43 +89,37 @@ const parentageData = [
   { marriageId: 'thomas-patricia', childId: 'olivia-whitfield' },
 ]
 
-if (!db.select().from(accounts).where(eq(accounts.id, CURRENT_ACCOUNT_ID)).get()) {
-  db.insert(accounts).values({ id: CURRENT_ACCOUNT_ID, name: null, createdAt: new Date() }).run()
-}
+const { id: treeId } = (await listTrees())[0] ?? (await insertTree('Family Tree'))
 
-const existingTree = listTrees()[0]
-const treeId = existingTree
-  ? existingTree.id
-  : db
-      .insert(trees)
-      .values({ id: crypto.randomUUID(), name: 'Family Tree', ownerId: CURRENT_ACCOUNT_ID, rootPersonId: null, createdAt: new Date() })
-      .returning()
-      .get().id
+await deleteRows(await loadRows(treeId))
 
-db.delete(parentage).where(eq(parentage.treeId, treeId)).run()
-db.delete(marriages).where(eq(marriages.treeId, treeId)).run()
-db.delete(people).where(eq(people.treeId, treeId)).run()
-
-db.insert(people)
-  .values(Object.entries(peopleData).map(([id, p]) => ({ id, treeId, name: p.name, born: p.born })))
-  .run()
-
-db.insert(marriages)
-  .values(
-    marriagesData.map((m) => ({
-      id: m.id,
-      treeId,
-      spouse1Id: m.spouses[0],
-      spouse2Id: m.spouses[1] ?? null,
-    })),
-  )
-  .run()
-
-db.insert(parentage)
-  .values(parentageData.map((p) => ({ ...p, treeId })))
-  .run()
-
-db.update(trees).set({ rootPersonId: 'eleanor-whitfield' }).where(eq(trees.id, treeId)).run()
+const now = Date.now()
+const items = [
+  ...Object.entries(peopleData).map(([id, { name, born }]) => ({
+    sortKey: personKey(id),
+    id,
+    name,
+    born,
+    died: null,
+    bio: null,
+    profilePhotoId: null,
+  })),
+  ...marriagesData.map(({ id, spouses: [spouse1Id, spouse2Id = null] }) => ({
+    sortKey: marriageKey(id),
+    id,
+    spouse1Id,
+    spouse2Id,
+  })),
+  // A millisecond apart, to keep siblings in the order listed above.
+  ...parentageData.map(({ marriageId, childId }, index) => ({
+    sortKey: parentageKey(marriageId, childId),
+    marriageId,
+    childId,
+    addedAt: new Date(now + index).toISOString(),
+  })),
+]
+await batchWrite(items.map((item) => ({ PutRequest: { Item: { treeId, ...item } } })))
+await updateTree(treeId, { rootPersonId: 'eleanor-whitfield' })
 
 console.log(
   `Seeded ${Object.keys(peopleData).length} people, ${marriagesData.length} marriages, ${parentageData.length} parentage records.`,

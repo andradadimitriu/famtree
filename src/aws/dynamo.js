@@ -4,9 +4,14 @@ import { awsConfig } from './config.js'
 
 let client
 
-// Credentials are found by the AWS SDK: the branch's IAM role on Amplify,
-// or your AWS profile locally. Never pass keys in here.
+// On AWS, the SDK finds the credentials itself: the branch's IAM role on
+// Amplify. Never pass real keys in here. DynamoDB Local accepts any, but
+// the SDK won't send a request without some.
 export function dynamo() {
-  client ??= DynamoDBDocumentClient.from(new DynamoDBClient({ region: awsConfig().region }))
+  if (!client) {
+    const { region, dynamoEndpoint: endpoint } = awsConfig()
+    const local = endpoint && { endpoint, credentials: { accessKeyId: 'local', secretAccessKey: 'local' } }
+    client = DynamoDBDocumentClient.from(new DynamoDBClient({ region, ...local }))
+  }
   return client
 }

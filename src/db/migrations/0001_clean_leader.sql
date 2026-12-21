@@ -1,1 +1,0 @@
-ALTER TABLE `people` ADD `bio` text;

@@ -9,17 +9,15 @@
     "start": "next start",
     "lint": "oxlint",
     "test": "node --test src/**/*.test.js",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:seed": "node src/db/seed.js"
+    "db:up": "docker compose up -d && node --env-file=.env.development src/db/setupLocal.js",
+    "db:down": "docker compose down",
+    "db:seed": "node --env-file=.env.development src/db/seed.js"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1194.0",
     "@aws-sdk/lib-dynamodb": "^3.1194.0",
     "@mdxeditor/editor": "^4.3.1",
-    "better-sqlite3": "^13.0.3",
     "d3": "^7.9.0",
-    "drizzle-orm": "^0.45.3",
     "next": "^16.3.5",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
@@ -29,7 +27,6 @@
   "devDependencies": {
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
-    "drizzle-kit": "^0.31.11",
     "oxlint": "^1.81.0",
     "playwright": "^1.63.0"
   }
