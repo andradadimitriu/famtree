@@ -76,7 +76,18 @@ function halfCirclePath(cx, cy, r, rightHalf) {
   const sweep = rightHalf ? 1 : 0
   return `M ${cx} ${cy - r} A ${r} ${r} 0 0 ${sweep} ${cx} ${cy + r} Z`
 }
-const BOTTOM_MARGIN = CARD_HEIGHT / 2 + UNION_TOGGLE_OFFSET + UNION_TOGGLE_RADIUS
+// A marriage line that would otherwise run straight behind another
+// spouse's card (a 3rd+ marriage on one side, or a spouse's 2nd+ other
+// marriage — see `collectUnions`) is routed below the cards instead:
+// down from the person's card, along a lane in the gap between this
+// row's "add children" toggles and the next row's cards, then up into
+// its dot. Otherwise the line reads as belonging to the card it passes
+// through. Several such lines from one card each get their own lane,
+// LANE_SPACING apart, and leave the card LANE_SPACING further in.
+const DETOUR_LANE_Y = CARD_HEIGHT / 2 + UNION_TOGGLE_OFFSET + UNION_TOGGLE_RADIUS + 6
+const LANE_SPACING = 5
+const DETOUR_START_INSET = 16
+const BOTTOM_MARGIN = DETOUR_LANE_Y + 1
 
 // Vertical gap between stacked trees — the main one and, below it, one
 // per disconnected island (see `findDisconnectedRoots`). Each tree
@@ -130,6 +141,37 @@ function collectUnions(marriages, selfX = 0, side = 0, parentMarriage = null) {
 // width for a card that's never actually drawn.
 function isRenderedUnion({ marriage }) {
   return Boolean(marriage.spouse) || Boolean(marriage.children || marriage._children)
+}
+
+// Whether FamilyNode draws a dot and line for this union at all: a
+// spouse (shown or hidden via the dot — the dot stays either way) or
+// children. Broader than `isRenderedUnion`, which is about card width.
+function showsUnion(marriage) {
+  return Boolean(marriage.spouse || marriage._spouse || marriage.children || marriage._children)
+}
+
+// Lane index (0, 1, ...) for each union whose card-to-dot line would
+// pass behind another union's card, keyed by the union entry itself —
+// see DETOUR_LANE_Y. Unions sharing an origin card are numbered in
+// `collectUnions` order, which is nearest first, so a farther union's
+// line runs on a lower lane and leaves the card further in, and the
+// routed lines never cross each other.
+function detourLanes(unions) {
+  const lanes = new Map()
+  const nextLane = new Map()
+  unions.forEach((union) => {
+    if (!showsUnion(union.marriage)) return
+    const lo = Math.min(union.originX, union.connX)
+    const hi = Math.max(union.originX, union.connX)
+    const blocked = unions.some(
+      (other) => other !== union && showsUnion(other.marriage) && other.cardX > lo && other.cardX < hi,
+    )
+    if (!blocked) return
+    const lane = nextLane.get(union.originX) ?? 0
+    nextLane.set(union.originX, lane + 1)
+    lanes.set(union, lane)
+  })
+  return lanes
 }
 
 // Real left/right extent of a person's own card plus their unions'
@@ -496,6 +538,7 @@ function FamilyNode({
   // (e.g. David's earlier marriage, shown hanging off his card even though
   // *this* node is Margaret) — see `collectUnions`'s comment.
   const unions = collectUnions(data.marriages)
+  const lanes = detourLanes(unions)
   // Hidden via a top-level union's near-side half-click (`onToggleSelf`) —
   // the card disappears but the union/dot, spouse, and children all stay,
   // same spirit as hiding a spouse via the far side.
@@ -518,7 +561,9 @@ function FamilyNode({
 
   return (
     <g className="node" transform={`translate(${x}, ${y})`}>
-      {unions.map(({ marriage, originX, cardX, connX, side, parentMarriage }, i) => {
+      {unions.map((union, i) => {
+        const { marriage, originX, cardX, connX, side, parentMarriage } = union
+        const lane = lanes.get(union)
         const hasChildren = Boolean(marriage.children || marriage._children)
         const isCollapsed = Boolean(marriage._children)
         // A real spouse, shown or currently hidden via the pink dot below
@@ -565,13 +610,19 @@ function FamilyNode({
           <g key={marriage.id ?? i} className="node__union">
             {showUnion && (
               <g>
-                {showNearSegment && (
+                {showNearSegment && lane === undefined && (
                   <line
                     className="node__marriage-line"
                     x1={originX + side * (CARD_WIDTH / 2)}
                     x2={connX}
                     y1={0}
                     y2={0}
+                  />
+                )}
+                {showNearSegment && lane !== undefined && (
+                  <path
+                    className="node__marriage-line node__marriage-line--detour"
+                    d={`M ${originX + side * (CARD_WIDTH / 2 - DETOUR_START_INSET - lane * LANE_SPACING)} ${CARD_HEIGHT / 2} V ${DETOUR_LANE_Y + lane * LANE_SPACING} H ${connX} V ${MARRIAGE_DOT_RADIUS}`}
                   />
                 )}
                 {showFarSegment && (
