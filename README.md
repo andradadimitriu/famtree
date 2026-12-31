@@ -33,4 +33,4 @@ Tests use their own temporary tables, never your local data or AWS.
 ## AWS
 
 See [infra/aws/README.md](infra/aws/README.md) and
-[the plan for running on AWS](specs/todo/aws-app-code/spec.md).
+[the plan for running on AWS](specs/aws-app-code/spec.md).

@@ -1,5 +1,5 @@
 // Covers what SQLite used to guarantee and DynamoDB doesn't, plus the
-// actions no other file covers. See specs/todo/aws-app-code/spec.md. Needs
+// actions no other file covers. See specs/aws-app-code/spec.md. Needs
 // DynamoDB Local: `npm run db:up`, then `npm test`.
 
 import { test } from 'node:test'

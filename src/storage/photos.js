@@ -47,7 +47,7 @@ export async function readPhoto(filePath) {
 
 // Creates the thumbnail if it's missing, which covers photos uploaded
 // before thumbnails existed. Falls back to the original if the image
-// can't be processed. See specs/todo/cost-saving/spec.md.
+// can't be processed. See specs/cost-saving/spec.md.
 export async function readThumbnail(filePath) {
   try {
     return { data: await fs.promises.readFile(/* turbopackIgnore: true */ thumbnailPathFor(filePath)), type: 'image/webp' }

@@ -1,7 +1,7 @@
 // Decides what an edit to a tree changes, without touching the database.
 // Each `plan*` function takes the tree as it is now and returns either
 // `{ error }` or `{ changes }`, a list to be saved all-or-nothing by
-// `changeTree` in src/db/changeTree.js. See specs/todo/aws-app-code/spec.md.
+// `changeTree` in src/db/changeTree.js. See specs/aws-app-code/spec.md.
 //
 // `tree` is the `{ people, marriages, parentage }` shape from queries.js's
 // getTreeData(), where `marriages` are `{ id, spouses }`. `people` and

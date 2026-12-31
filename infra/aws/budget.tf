@@ -1,4 +1,4 @@
-# See specs/todo/cost-saving/spec.md. Covers the whole AWS account, not
+# See specs/cost-saving/spec.md. Covers the whole AWS account, not
 # just famtree, so it also counts anything else running there.
 resource "aws_budgets_budget" "monthly" {
   name         = "famtree-monthly"
