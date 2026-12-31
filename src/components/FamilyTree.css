@@ -163,6 +163,10 @@
   stroke-width: 1.5;
 }
 
+.node__marriage-line--detour {
+  fill: none;
+}
+
 .node__marriage {
   fill: var(--color-marriage);
   stroke: var(--color-accent);

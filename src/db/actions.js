@@ -1,7 +1,7 @@
 'use server'
 
 // Every change the app can make to a tree. No auth yet — see
-// specs/todo/aws-app-code/spec.md "Later: login and access". Everything
+// specs/aws-app-code/spec.md "Later: login and access". Everything
 // below is scoped to a `treeId` — see specs/multiple_trees/spec.md.
 //
 // The rules for what each edit changes live in src/lib/treeChanges.js, and

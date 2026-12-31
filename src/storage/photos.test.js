@@ -1,5 +1,5 @@
 // Covers thumbnail creation, fallback and cleanup against a disposable
-// temp uploads folder. See specs/todo/cost-saving/spec.md.
+// temp uploads folder. See specs/cost-saving/spec.md.
 
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'

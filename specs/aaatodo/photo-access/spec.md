@@ -45,7 +45,7 @@ on for a real signed-in user.
   that tree, and look the photo up within it.
 - [ ] Send `Cache-Control: private`, so shared caches and CDNs never store
   a photo. Coordinate with the caching item in
-  [cost-saving](../cost-saving/spec.md).
+  [cost-saving](../../cost-saving/spec.md).
 
 Hard-to-guess ids (the ULIDs planned for DynamoDB) help, but don't replace
 the check: a leaked or shared link would still work for anyone.

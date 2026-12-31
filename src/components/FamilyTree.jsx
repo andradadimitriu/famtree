@@ -20,6 +20,9 @@ const CARD_WIDTH = 150
 // year — see specs/profile-photo/spec.md.
 const CARD_HEIGHT = 136
 const PARENT_TOGGLE_SLOT = 22
+// The layout's width/height end exactly at the outermost cards' edges,
+// so without a margin the SVG clips the outer half of their borders.
+const SVG_PADDING = 8
 
 // Profile photo renders as a rectangle above the name (not a circular
 // badge) — right below the parent-row/ancestor toggle's reserved strip,
@@ -73,7 +76,18 @@ function halfCirclePath(cx, cy, r, rightHalf) {
   const sweep = rightHalf ? 1 : 0
   return `M ${cx} ${cy - r} A ${r} ${r} 0 0 ${sweep} ${cx} ${cy + r} Z`
 }
-const BOTTOM_MARGIN = CARD_HEIGHT / 2 + UNION_TOGGLE_OFFSET + UNION_TOGGLE_RADIUS
+// A marriage line that would otherwise run straight behind another
+// spouse's card (a 3rd+ marriage on one side, or a spouse's 2nd+ other
+// marriage — see `collectUnions`) is routed below the cards instead:
+// down from the person's card, along a lane in the gap between this
+// row's "add children" toggles and the next row's cards, then up into
+// its dot. Otherwise the line reads as belonging to the card it passes
+// through. Several such lines from one card each get their own lane,
+// LANE_SPACING apart, and leave the card LANE_SPACING further in.
+const DETOUR_LANE_Y = CARD_HEIGHT / 2 + UNION_TOGGLE_OFFSET + UNION_TOGGLE_RADIUS + 6
+const LANE_SPACING = 5
+const DETOUR_START_INSET = 16
+const BOTTOM_MARGIN = DETOUR_LANE_Y + 1
 
 // Vertical gap between stacked trees — the main one and, below it, one
 // per disconnected island (see `findDisconnectedRoots`). Each tree
@@ -127,6 +141,37 @@ function collectUnions(marriages, selfX = 0, side = 0, parentMarriage = null) {
 // width for a card that's never actually drawn.
 function isRenderedUnion({ marriage }) {
   return Boolean(marriage.spouse) || Boolean(marriage.children || marriage._children)
+}
+
+// Whether FamilyNode draws a dot and line for this union at all: a
+// spouse (shown or hidden via the dot — the dot stays either way) or
+// children. Broader than `isRenderedUnion`, which is about card width.
+function showsUnion(marriage) {
+  return Boolean(marriage.spouse || marriage._spouse || marriage.children || marriage._children)
+}
+
+// Lane index (0, 1, ...) for each union whose card-to-dot line would
+// pass behind another union's card, keyed by the union entry itself —
+// see DETOUR_LANE_Y. Unions sharing an origin card are numbered in
+// `collectUnions` order, which is nearest first, so a farther union's
+// line runs on a lower lane and leaves the card further in, and the
+// routed lines never cross each other.
+function detourLanes(unions) {
+  const lanes = new Map()
+  const nextLane = new Map()
+  unions.forEach((union) => {
+    if (!showsUnion(union.marriage)) return
+    const lo = Math.min(union.originX, union.connX)
+    const hi = Math.max(union.originX, union.connX)
+    const blocked = unions.some(
+      (other) => other !== union && showsUnion(other.marriage) && other.cardX > lo && other.cardX < hi,
+    )
+    if (!blocked) return
+    const lane = nextLane.get(union.originX) ?? 0
+    nextLane.set(union.originX, lane + 1)
+    lanes.set(union, lane)
+  })
+  return lanes
 }
 
 // Real left/right extent of a person's own card plus their unions'
@@ -493,6 +538,7 @@ function FamilyNode({
   // (e.g. David's earlier marriage, shown hanging off his card even though
   // *this* node is Margaret) — see `collectUnions`'s comment.
   const unions = collectUnions(data.marriages)
+  const lanes = detourLanes(unions)
   // Hidden via a top-level union's near-side half-click (`onToggleSelf`) —
   // the card disappears but the union/dot, spouse, and children all stay,
   // same spirit as hiding a spouse via the far side.
@@ -515,13 +561,15 @@ function FamilyNode({
 
   return (
     <g className="node" transform={`translate(${x}, ${y})`}>
-      {unions.map(({ marriage, originX, cardX, connX, side, parentMarriage }, i) => {
+      {unions.map((union, i) => {
+        const { marriage, originX, cardX, connX, side, parentMarriage } = union
+        const lane = lanes.get(union)
         const hasChildren = Boolean(marriage.children || marriage._children)
         const isCollapsed = Boolean(marriage._children)
         // A real spouse, shown or currently hidden via the pink dot below
         // (`marriage._spouse`) — distinct from a marriage that never had
         // one recorded (the "Unknown" placeholder case), which has
-        // neither `spouse` nor `_spouse` and so isn't toggleable here.
+        // neither `spouse` nor `_spouse` and hides via `_hiddenUnknown`.
         const hasSpouse = Boolean(marriage.spouse || marriage._spouse)
         // A marriage with no recorded spouse but recorded children still
         // gets the couple's connector/placeholder treatment (see
@@ -533,9 +581,12 @@ function FamilyNode({
         // out to whatever's on the far side. That second segment is
         // skipped while the spouse is hidden (`_spouse`), since there's
         // nothing out there to connect to anymore; it's still drawn for
-        // a genuinely unrecorded spouse (UnknownPersonCard still renders
-        // there) or a visible one.
-        const showFarSegment = showUnion && !marriage._spouse
+        // a visible spouse or a visible Unknown placeholder.
+        //
+        // `_hiddenUnknown` is the same "hidden via the dot" state for the
+        // Unknown placeholder, which has no `spouse` to move into `_spouse`.
+        const farHidden = Boolean(marriage._spouse || marriage._hiddenUnknown)
+        const showFarSegment = showUnion && !farHidden
         // Mirrors `showFarSegment` for the near side — skipped once the
         // near-side entity (this person, for a top-level union) is
         // hidden. A nested union's near side is a previous spouse, who by
@@ -544,14 +595,14 @@ function FamilyNode({
         const showNearSegment = showUnion && (parentMarriage ? true : !selfHidden)
 
         // The dot's far half (toward `cardX`) always hides/reveals this
-        // union's own spouse. Its near half (toward `originX`) hides
-        // whatever produced that side instead — for a nested union
-        // that's `parentMarriage`'s spouse; for a top-level union it's
-        // the person themselves (`onToggleSelf`).
-        const farAction = hasSpouse ? () => onToggleSpouse(marriage) : undefined
+        // union's own spouse, or its Unknown placeholder. Its near half
+        // (toward `originX`) hides whatever produced that side instead —
+        // for a nested union that's `parentMarriage`'s spouse; for a
+        // top-level union it's the person themselves (`onToggleSelf`).
+        const farAction = showUnion ? () => onToggleSpouse(marriage) : undefined
         const nearAction = parentMarriage
           ? () => onToggleSpouse(parentMarriage)
-          : () => onToggleSelf(data)
+          : () => onToggleSelf(data, marriage)
         const rightAction = side === 1 ? farAction : nearAction
         const leftAction = side === 1 ? nearAction : farAction
 
@@ -559,13 +610,19 @@ function FamilyNode({
           <g key={marriage.id ?? i} className="node__union">
             {showUnion && (
               <g>
-                {showNearSegment && (
+                {showNearSegment && lane === undefined && (
                   <line
                     className="node__marriage-line"
                     x1={originX + side * (CARD_WIDTH / 2)}
                     x2={connX}
                     y1={0}
                     y2={0}
+                  />
+                )}
+                {showNearSegment && lane !== undefined && (
+                  <path
+                    className="node__marriage-line node__marriage-line--detour"
+                    d={`M ${originX + side * (CARD_WIDTH / 2 - DETOUR_START_INSET - lane * LANE_SPACING)} ${CARD_HEIGHT / 2} V ${DETOUR_LANE_Y + lane * LANE_SPACING} H ${connX} V ${MARRIAGE_DOT_RADIUS}`}
                   />
                 )}
                 {showFarSegment && (
@@ -653,7 +710,7 @@ function FamilyNode({
         // Hidden via the pink dot (`onToggleSpouse`), not unrecorded —
         // render nothing rather than the "Unknown" placeholder, which
         // would otherwise wrongly imply there was never a spouse here.
-        if (marriage._spouse) return null
+        if (marriage._spouse || marriage._hiddenUnknown) return null
         const hasChildren = Boolean(marriage.children || marriage._children)
         return hasChildren ? <UnknownPersonCard key={marriage.id ?? i} x={cardX} /> : null
       })}
@@ -829,7 +886,8 @@ export default function FamilyTree({ treeId, people, marriages, parentage, rootI
       marriage.spouse = marriage._spouse
       marriage._spouse = undefined
     } else {
-      return
+      // No recorded spouse: the far side is the Unknown placeholder.
+      marriage._hiddenUnknown = !marriage._hiddenUnknown
     }
     setVersion((v) => v + 1)
   }
@@ -839,21 +897,27 @@ export default function FamilyTree({ treeId, people, marriages, parentage, rootI
   // union and children stay, only this person's card (and their own
   // ancestor stack/parent-row toggle) disappears.
   //
-  // A spouse's only link into the visible tree *is* this person, so
-  // hiding self cascades to every currently-shown spouse too (same
-  // `marriage.spouse`/`_spouse` swap `handleToggleSpouse` uses — nested
-  // unions hanging off that spouse's own card fold away with it for
-  // free, via `collectUnions`'s recursion guard). Which marriages got
-  // cascade-hidden is remembered on `_autoHiddenMarriages` so un-hiding
-  // self only restores those, not a spouse the user had separately
-  // hidden beforehand.
-  const handleToggleSelf = (person) => {
+  // `viaMarriage` is the union whose dot was clicked: its spouse stays
+  // shown, still joined to the dot by that union's far segment. Every
+  // *other* spouse's only link into the visible tree is this person, so
+  // hiding self cascades to those (same `marriage.spouse`/`_spouse` swap
+  // `handleToggleSpouse` uses — nested unions hanging off that spouse's
+  // own card fold away with it for free, via `collectUnions`'s recursion
+  // guard). Which marriages got cascade-hidden is remembered on
+  // `_autoHiddenMarriages` so un-hiding self only restores those, not a
+  // spouse the user had separately hidden beforehand.
+  const handleToggleSelf = (person, viaMarriage) => {
     if (!person._hiddenSelf) {
       const autoHidden = []
       ;(person.marriages ?? []).forEach((marriage) => {
+        if (marriage === viaMarriage) return
         if (marriage.spouse) {
           marriage._spouse = marriage.spouse
           marriage.spouse = undefined
+          autoHidden.push(marriage)
+        } else if (!marriage._spouse && !marriage._hiddenUnknown) {
+          // An Unknown placeholder hangs off this person the same way.
+          marriage._hiddenUnknown = true
           autoHidden.push(marriage)
         }
       })
@@ -865,6 +929,7 @@ export default function FamilyTree({ treeId, people, marriages, parentage, rootI
           marriage.spouse = marriage._spouse
           marriage._spouse = undefined
         }
+        marriage._hiddenUnknown = undefined
       })
       person._hiddenSelf = false
       person._autoHiddenMarriages = undefined
@@ -1108,7 +1173,13 @@ export default function FamilyTree({ treeId, people, marriages, parentage, rootI
       <div className="family-tree__viewport">
         <svg
           className="family-tree__svg"
-          viewBox={`0 0 ${width} ${height}`}
+          viewBox={`${-SVG_PADDING} ${-SVG_PADDING} ${width + 2 * SVG_PADDING} ${height + 2 * SVG_PADDING}`}
+          // Natural size, so a small tree renders at 1:1 instead of being
+          // scaled up to fill the viewport's width (an SVG with only a
+          // viewBox defaults to width: 100%). CSS max-width still shrinks
+          // trees wider than the viewport.
+          width={width + 2 * SVG_PADDING}
+          height={height + 2 * SVG_PADDING}
           role="img"
           aria-label="Family tree"
         >

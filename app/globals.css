@@ -42,10 +42,17 @@ body {
   color: var(--color-text);
 }
 
+/* A fixed height (not min-height) caps the whole app at the screen, so a
+   large tree scrolls inside .family-tree__viewport (overflow: auto)
+   instead of growing the page past the bottom of the window. With only
+   min-height, .app__main's `flex: 1; min-height: 0` has nothing to bound
+   it against. dvh after vh so mobile browser chrome is accounted for
+   where supported. */
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Switcher + "+ New tree" on the left (see specs/multiple_trees/spec.md's

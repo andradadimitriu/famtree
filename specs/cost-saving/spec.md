@@ -2,7 +2,7 @@
 
 Status: implemented, except where unticked. Terraform changes take effect
 on the next `terraform apply`. Follow-ups to
-[aws provisioning](../../aws%20provisioning/aws%20provisioning) that keep
+[aws provisioning](../aws%20provisioning/aws%20provisioning) that keep
 the AWS bill low, plus two cheap safeguards.
 
 The setup has no always-on compute, so at family-app traffic the expected

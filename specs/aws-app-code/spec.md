@@ -18,11 +18,11 @@ sample data there.
 
 Related specs:
 
-- [aws provisioning](../../aws%20provisioning/aws%20provisioning): the AWS
+- [aws provisioning](../aws%20provisioning/aws%20provisioning): the AWS
   resources and DynamoDB data model this builds on.
-- [photo-access](../photo-access/spec.md): deferred with
+- [photo-access](../aaatodo/photo-access/spec.md): deferred with
   login. This spec only prepares the photo URL and the shared check.
-- [accounts-and-trees](../../accounts-and-trees/spec.md): its Auth.js and
+- [accounts-and-trees](../accounts-and-trees/spec.md): its Auth.js and
   SQL tables would be replaced by Cognito. Future work.
 
 ## Decisions

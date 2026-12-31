@@ -41,7 +41,7 @@ resource "aws_amplify_branch" "dev" {
   environment_variables = local.app_environment["dev"]
 
   # Pushes to dev don't deploy; start a build from the Amplify console.
-  # See specs/todo/cost-saving/spec.md.
+  # See specs/cost-saving/spec.md.
   enable_auto_build = false
 }
 
